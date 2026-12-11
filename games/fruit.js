@@ -134,7 +134,7 @@ export default {
       stars,
       title: stars === 3 ? 'رائع جداً!' : stars === 2 ? 'حلو أوي!' : 'لعب حلو!',
       big: String(score),
-      unit: 'فاكهة'
+      unit: 'نقطة'
     };
   }
 };
