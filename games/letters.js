@@ -173,7 +173,7 @@ function knobs(api) {
 function radii(api) {
   const m = Math.min(api.w || 1, api.h || 1);
   const k = knobs(api);
-  const hit = clamp(m * 0.13, 58, 170) * (k.radius || 1);
+  const hit = clamp(m * 0.085, 34, 100) * (k.radius || 1);
   return { hit, dwell: hit * 1.45, dot: clamp(m * 0.03, 11, 22) };
 }
 
