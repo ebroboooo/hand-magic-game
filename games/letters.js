@@ -29,7 +29,8 @@ const g = {
   hitR: 0,
   dwellR: 0,
   lastAccept: null,       // where the fingertip was when it took the last dot
-  minStep: 18             // how far it must travel from there before another counts
+  minStep: 18,            // how far it must travel from there before another counts
+  idx: 0                  // the next dot along the letter's own stroke order
 };
 
 function buildLetter(ch) {
@@ -159,10 +160,32 @@ function buildLetter(ch) {
     ch,
     canvas: cv,
     src: { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) },
-    dots
+    dots: orderAlongPath(dots)
   };
   cache.set(ch, entry);
   return entry;
+}
+
+// The dots come out of the sampler in "farthest point" order, which jumps around
+// the glyph. Read them as a stroke instead: start at the top and always step to
+// the nearest dot not yet used, so dot n+1 is genuinely the next one to draw.
+function orderAlongPath(dots) {
+  if (dots.length < 3) return dots;
+  let start = 0;
+  for (let i = 1; i < dots.length; i++) if (dots[i].v < dots[start].v) start = i;
+  const out = [dots[start]];
+  const left = dots.filter((_, i) => i !== start);
+  while (left.length) {
+    const last = out[out.length - 1];
+    let bi = 0;
+    let bd = Infinity;
+    for (let i = 0; i < left.length; i++) {
+      const d = Math.hypot(left[i].u - last.u, left[i].v - last.v);
+      if (d < bd) { bd = d; bi = i; }
+    }
+    out.push(left.splice(bi, 1)[0]);
+  }
+  return out;
 }
 
 // A finger is not a mouse: sizes come from the screen, not from a pixel constant.
@@ -207,6 +230,8 @@ function fitBox(api) {
   }));
   g.dotsEntry = entry;
   g.lit = g.dots.filter((d) => d.lit).length;
+  g.idx = 0;
+  while (g.idx < g.dots.length && g.dots[g.idx].lit) g.idx++;
   if (!g.hint || g.hint.lit || !g.dots.includes(g.hint)) {
     // before the hand arrives, point at the dot nearest the bottom of the shape
     let best = null;
@@ -248,6 +273,7 @@ function nextLetter(api) {
   g.path = [];
   g.hint = null;
   g.lastAccept = null;
+  g.idx = 0;
   fitBox(api);
 }
 
@@ -278,6 +304,7 @@ export default {
     g.hint = null;
     g.dotsEntry = null;
     g.lastAccept = null;
+    g.idx = 0;
     nextLetter(api);
   },
 
@@ -291,6 +318,7 @@ export default {
     g.path = [];
     g.hint = null;
     g.lastAccept = null;
+    g.idx = 0;
     fitBox(api);
   },
 
@@ -343,16 +371,12 @@ export default {
     g.hitR = R.hit;
     g.dwellR = R.dwell;
 
-    // the highlighted dot is simply the nearest one still open, so the child can
-    // start anywhere and always be shown where to go next
-    let near = null;
-    let nearD = Infinity;
-    for (const d of g.dots) {
-      if (d.lit) continue;
-      const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
-      if (dist < nearD) { nearD = dist; near = d; }
-    }
-    g.hint = near;
+    // Progress follows the letter's own stroke order: the dot to light next is
+    // dots[idx], and the finger may reach at most two dots ahead of it, so a fast
+    // trace still finishes and a jump can never skip the whole letter.
+    const JUMP = 1;
+    g.hint = g.dots[g.idx] || null;
+    const nearD = g.hint ? Math.hypot(tip.x - g.hint.x, tip.y - g.hint.y) : Infinity;
 
     // gentle nudge when the fingertip is nowhere near the next dot, so the
     // child is never left guessing. Progress is never touched here.
@@ -366,17 +390,33 @@ export default {
     }
 
     // A dot is taken only by a finger that is MOVING: it has to travel minStep
-    // away from the spot where it took the last one. This replaced the old
-    // 480ms dwell, which let a still fingertip walk the whole path by itself.
+    // away from the spot where it took the last one. A resting fingertip never
+    // advances, and the dot it sits on is the only one it can ever light.
     const moved = !g.lastAccept ||
       Math.hypot(tip.x - g.lastAccept.x, tip.y - g.lastAccept.y) >= g.minStep;
-    for (const d of g.dots) {
-      if (d.lit) continue;
-      const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
-      if (dist > R.hit || !moved) { d.dwell = 0; continue; }
-      take(d, api);
+    let pick = -1;
+    let pickD = Infinity;
+    const end = Math.min(g.dots.length, g.idx + 1 + JUMP);
+    // the expected dot always wins when the finger is inside its radius, so a
+    // normal trace lights every dot in order instead of skipping the one behind
+    const dIdx = g.dots[g.idx];
+    if (dIdx && !dIdx.lit) {
+      const dist = Math.hypot(tip.x - dIdx.x, tip.y - dIdx.y);
+      if (dist <= R.hit) { pick = g.idx; pickD = dist; }
+    }
+    if (pick < 0) {
+      for (let i = g.idx + 1; i < end; i++) {
+        const d = g.dots[i];
+        if (d.lit) continue;
+        const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
+        if (dist <= R.hit && dist < pickD) { pickD = dist; pick = i; }
+      }
+    }
+    if (pick >= 0 && moved) {
+      take(g.dots[pick], api);
       g.lastAccept = { x: tip.x, y: tip.y };
-      break;                     // one dot per frame at most
+      g.idx = pick + 1;
+      while (g.idx < g.dots.length && g.dots[g.idx].lit) g.idx++;
     }
 
     // sitting on a dot without moving: tell him what to do instead of taking it
@@ -385,17 +425,10 @@ export default {
       g.hintText = 'حرّك صباعك على النقط';
     }
 
-    if (!g.hint || g.hint.lit) {
-      g.hint = null;
-      let hd = Infinity;
-      for (const d of g.dots) {
-        if (d.lit) continue;
-        const dd = Math.hypot(tip.x - d.x, tip.y - d.y);
-        if (dd < hd) { hd = dd; g.hint = d; }
-      }
-    }
-
-    if (g.lit >= Math.ceil(g.dots.length * 0.9)) {
+    if (g.idx >= g.dots.length) {
+      // a fast finger can pass a dot: fill the letter so it always finishes whole
+      for (const d of g.dots) d.lit = true;
+      g.lit = g.dots.length;
       g.done = true;
       g.doneAt = api.now;
       api.add(5);
