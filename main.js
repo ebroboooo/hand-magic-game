@@ -1075,6 +1075,9 @@ if (TEST) {
     setLandmarks(arr) { S.virtual.lms = (arr || []).slice(0, 2); return S.virtual.lms.length; },
     clearLandmarks() { S.virtual.lms = null; },
     endNow: () => endGame(),
+    setLevel: (id) => setLevel(id),
+    // a test can ask the running game for a specific cue (the jump game's moves)
+    spawnMove: (kind) => (S.game && S.game.spawn ? S.game.spawn(api, kind) : null),
     again: () => startGame(S.game),
     tapTool: (id) => tapTool(id),
     debugState: () => (S.game && S.game.debug ? S.game.debug(api) : null),
