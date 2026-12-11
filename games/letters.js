@@ -164,10 +164,19 @@ function buildLetter(ch) {
 // A finger is not a mouse: sizes come from the screen, not from a pixel constant.
 // hit   - how close the fingertip has to be for a dot to be taken straight away
 // dwell - a wider ring where holding still for DWELL_MS also takes the dot
+function knobs(api) {
+  return (api.diff && api.diff.letters) || { radius: 1, dwell: 1 };
+}
+
 function radii(api) {
   const m = Math.min(api.w || 1, api.h || 1);
-  const hit = clamp(m * 0.13, 58, 170);
+  const k = knobs(api);
+  const hit = clamp(m * 0.13, 58, 170) * (k.radius || 1);
   return { hit, dwell: hit * 1.45, dot: clamp(m * 0.03, 11, 22) };
+}
+
+function dwellMs(api) {
+  return DWELL_MS * ((knobs(api).dwell) || 1);
 }
 
 function fitBox(api) {
@@ -253,7 +262,7 @@ export default {
 
   layout: fitBox,
 
-  debug() {
+  debug(api) {
     return {
       letter: g.letter ? g.letter.ch : null,
       lit: g.lit,
@@ -264,6 +273,7 @@ export default {
       next: g.hint ? g.dots.indexOf(g.hint) : -1,
       hitRadius: Math.round(g.hitR),
       dwellRadius: Math.round(g.dwellR),
+      knobs: knobs(api),
       dots: g.dots.map((d) => ({ x: Math.round(d.x), y: Math.round(d.y), lit: d.lit }))
     };
   },
@@ -313,7 +323,7 @@ export default {
       if (dist <= R.hit) { take(d, api); continue; }
       if (d === near && dist <= R.dwell) {
         d.dwell += dt;
-        if (d.dwell * 1000 >= DWELL_MS) take(d, api);
+        if (d.dwell * 1000 >= dwellMs(api)) take(d, api);
       } else {
         d.dwell = 0;
       }
@@ -407,7 +417,7 @@ export default {
         ctx.arc(d.x, d.y, R.dot * 2.0, 0, TAU);
         ctx.stroke();
         if (d.dwell > 0) {
-          api.ring(ctx, d.x, d.y, R.dot * 2.4, d.dwell / (DWELL_MS / 1000), '#ffd23f', Math.max(4, R.dot * 0.3));
+          api.ring(ctx, d.x, d.y, R.dot * 2.4, d.dwell / (dwellMs(api) / 1000), '#ffd23f', Math.max(4, R.dot * 0.3));
         }
       } else {
         const p = 1 + Math.sin(d.pulse) * 0.1;
