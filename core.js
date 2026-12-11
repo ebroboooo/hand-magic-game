@@ -12,8 +12,13 @@ export function setVideoSize(w, h) {
   if (h > 0) vid.h = h;
 }
 
-// Landmarks arrive in unmirrored video space. The <video> is CSS-mirrored and
-// object-fit: cover, so map through the cover crop and flip x.
+// Landmarks arrive in unmirrored video space. With the selfie camera the
+// <video> is CSS-mirrored, so x is flipped; with the rear camera it is not.
+let mirror = true;
+export function setMirror(v) { mirror = !!v; }
+export function getMirror() { return mirror; }
+
+// Map a landmark through the object-fit: cover crop, flipping x when mirrored.
 export function mapPoint(nx, ny) {
   const vw = vid.w, vh = vid.h;
   const scale = Math.max(view.w / vw, view.h / vh);
@@ -21,7 +26,7 @@ export function mapPoint(nx, ny) {
   const dh = vh * scale;
   const dx = (view.w - dw) / 2;
   const dy = (view.h - dh) / 2;
-  return { x: (1 - nx) * dw + dx, y: ny * dh + dy };
+  return { x: (mirror ? 1 - nx : nx) * dw + dx, y: ny * dh + dy };
 }
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
