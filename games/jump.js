@@ -94,7 +94,7 @@ function place(o, api) {
   const h = api.h;
   const a = Math.min(1, o.t);
   const e = clamp((o.t - 1) / EXIT, 0, 1);
-  const base = Math.max(64, h * 0.085);
+  const base = Math.max(88, h * 0.115);
   const size = base + base * 0.45 * a;
   if (o.from === 'below') {
     const y0 = h * 1.14;
@@ -189,127 +189,261 @@ function drawArrow(ctx, dir, x, y, size, color, weight) {
   ctx.restore();
 }
 
-/* ---------------- the shapes themselves ---------------- */
+/* ---------------- the shapes themselves ----------------
+   Each one is drawn to read as the thing it is at phone size: a car has a
+   cabin, windows, wheels and a headlight; a bird has wings, a beak and an eye;
+   a ball has panel seams. Everything gets a dark edge so it stands out from the
+   scene without a container around it. */
 function drawShape(ctx, shape, x, y, s, rot, color) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot || 0);
   const r = s * 0.5;
+  const ink = 'rgba(23,11,51,.88)';
+  const edge = Math.max(2, s * 0.045);
   ctx.shadowColor = 'rgba(0,0,0,.45)';
   ctx.shadowBlur = 14;
   ctx.shadowOffsetY = 5;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
   if (shape === 'ball') {
-    const grd = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.15, 0, 0, r);
+    const grd = ctx.createRadialGradient(-r * 0.32, -r * 0.38, r * 0.1, 0, 0, r);
     grd.addColorStop(0, '#fff8ec');
-    grd.addColorStop(0.45, color);
-    grd.addColorStop(1, 'rgba(23,11,51,.9)');
+    grd.addColorStop(0.5, color);
+    grd.addColorStop(1, '#2b6fb8');
     ctx.fillStyle = grd;
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, TAU);
     ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    ctx.stroke();
+    // panel seams, so it reads as a ball and not a dot
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.62, -r * 0.62);
+    ctx.quadraticCurveTo(0, 0, r * 0.62, r * 0.62);
+    ctx.moveTo(r * 0.62, -r * 0.62);
+    ctx.quadraticCurveTo(0, 0, -r * 0.62, r * 0.62);
+    ctx.strokeStyle = 'rgba(23,11,51,.45)';
+    ctx.lineWidth = Math.max(1.6, s * 0.03);
+    ctx.stroke();
   } else if (shape === 'rock') {
     ctx.fillStyle = '#9aa3b2';
     ctx.beginPath();
-    const pts = 8;
+    const pts = 9;
     for (let i = 0; i < pts; i++) {
       const a = (i / pts) * TAU;
-      const rr = r * (0.78 + ((i * 37) % 10) / 30);
+      const rr = r * (0.76 + ((i * 37) % 10) / 34);
       const px = Math.cos(a) * rr;
       const py = Math.sin(a) * rr;
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.25)';
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.3)';
     ctx.beginPath();
-    ctx.arc(-r * 0.28, -r * 0.3, r * 0.22, 0, TAU);
+    ctx.ellipse(-r * 0.3, -r * 0.32, r * 0.24, r * 0.16, -0.5, 0, TAU);
     ctx.fill();
   } else if (shape === 'brick') {
     ctx.fillStyle = '#c9822f';
     ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(-r, -r * 0.8, r * 2, r * 1.6, r * 0.22) : ctx.rect(-r, -r * 0.8, r * 2, r * 1.6);
+    if (ctx.roundRect) ctx.roundRect(-r, -r * 0.72, r * 2, r * 1.44, r * 0.18);
+    else ctx.rect(-r, -r * 0.72, r * 2, r * 1.44);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(23,11,51,.35)';
-    ctx.lineWidth = Math.max(2, s * 0.05);
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(23,11,51,.4)';
+    ctx.lineWidth = Math.max(1.6, s * 0.035);
     ctx.beginPath();
     ctx.moveTo(-r, 0); ctx.lineTo(r, 0);
-    ctx.moveTo(0, -r * 0.8); ctx.lineTo(0, 0);
-    ctx.moveTo(-r * 0.5, 0); ctx.lineTo(-r * 0.5, r * 0.8);
-    ctx.moveTo(r * 0.5, 0); ctx.lineTo(r * 0.5, r * 0.8);
+    ctx.moveTo(0, -r * 0.72); ctx.lineTo(0, 0);
+    ctx.moveTo(-r * 0.5, 0); ctx.lineTo(-r * 0.5, r * 0.72);
+    ctx.moveTo(r * 0.5, 0); ctx.lineTo(r * 0.5, r * 0.72);
     ctx.stroke();
   } else if (shape === 'bird') {
+    const flap = Math.sin(performance.now() / 110) * 0.3;
     ctx.fillStyle = color;
-    const flap = Math.sin(performance.now() / 120) * 0.35;
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    // a swept wing on each side, drawn behind the body
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(-r, -r * (0.9 + flap), -r * 1.15, -r * 0.1);
-    ctx.quadraticCurveTo(-r * 0.5, -r * 0.1, 0, r * 0.35);
-    ctx.quadraticCurveTo(r * 0.5, -r * 0.1, r * 1.15, -r * 0.1);
-    ctx.quadraticCurveTo(r, -r * (0.9 + flap), 0, 0);
+    ctx.moveTo(-r * 0.08, r * 0.02);
+    ctx.quadraticCurveTo(-r * 0.72, -r * (0.55 + flap), -r * 1.08, r * 0.16);
+    ctx.quadraticCurveTo(-r * 0.6, r * 0.16, -r * 0.08, r * 0.24);
+    ctx.closePath();
     ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(r * 0.08, r * 0.02);
+    ctx.quadraticCurveTo(r * 0.72, -r * (0.55 + flap), r * 1.08, r * 0.16);
+    ctx.quadraticCurveTo(r * 0.6, r * 0.16, r * 0.08, r * 0.24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // body over the wings
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.12, r * 0.58, r * 0.42, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    // head, beak, eye
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(r * 0.42, -r * 0.28, r * 0.3, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#ffd23f';
     ctx.beginPath();
-    ctx.moveTo(r * 0.1, -r * 0.05);
-    ctx.lineTo(r * 0.62, r * 0.05);
-    ctx.lineTo(r * 0.1, r * 0.22);
+    ctx.moveTo(r * 0.68, -r * 0.3);
+    ctx.lineTo(r * 1.12, -r * 0.18);
+    ctx.lineTo(r * 0.68, -r * 0.06);
     ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#170b33';
+    ctx.beginPath();
+    ctx.arc(r * 0.5, -r * 0.34, r * 0.07, 0, TAU);
     ctx.fill();
   } else if (shape === 'fish') {
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.ellipse(0, 0, r, r * 0.66, 0, 0, TAU);
+    ctx.ellipse(0, 0, r * 0.92, r * 0.6, 0, 0, TAU);
     ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(-r * 0.9, 0);
-    ctx.lineTo(-r * 1.5, -r * 0.5);
-    ctx.lineTo(-r * 1.5, r * 0.5);
+    ctx.moveTo(-r * 0.82, 0);
+    ctx.lineTo(-r * 1.42, -r * 0.5);
+    ctx.lineTo(-r * 1.42, r * 0.5);
     ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.1, -r * 0.55);
+    ctx.lineTo(r * 0.2, -r * 0.9);
+    ctx.lineTo(r * 0.3, -r * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff8ec';
+    ctx.beginPath();
+    ctx.arc(r * 0.5, -r * 0.12, r * 0.15, 0, TAU);
     ctx.fill();
     ctx.fillStyle = '#170b33';
     ctx.beginPath();
-    ctx.arc(r * 0.5, -r * 0.14, r * 0.11, 0, TAU);
+    ctx.arc(r * 0.53, -r * 0.12, r * 0.07, 0, TAU);
     ctx.fill();
   } else if (shape === 'bubble') {
-    ctx.fillStyle = 'rgba(127,196,242,.45)';
+    ctx.fillStyle = 'rgba(127,196,242,.5)';
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(2, s * 0.06);
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.fillStyle = 'rgba(255,255,255,.8)';
     ctx.beginPath();
-    ctx.arc(-r * 0.3, -r * 0.34, r * 0.2, 0, TAU);
+    ctx.arc(-r * 0.32, -r * 0.36, r * 0.19, 0, TAU);
     ctx.fill();
   } else if (shape === 'car') {
+    const bw = r * 1.15, bh = r * 0.5;
+    // cabin
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(-r * 1.1, -r * 0.42, r * 2.2, r * 0.84, r * 0.24) : ctx.rect(-r * 1.1, -r * 0.42, r * 2.2, r * 0.84);
+    ctx.moveTo(-bw * 0.52, -bh * 0.1);
+    ctx.lineTo(-bw * 0.24, -bh * 0.95);
+    ctx.lineTo(bw * 0.3, -bh * 0.95);
+    ctx.lineTo(bw * 0.58, -bh * 0.1);
+    ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#170b33';
-    ctx.beginPath();
-    ctx.arc(-r * 0.55, r * 0.44, r * 0.26, 0, TAU);
-    ctx.arc(r * 0.55, r * 0.44, r * 0.26, 0, TAU);
-    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    ctx.stroke();
+    // windows
     ctx.fillStyle = 'rgba(255,248,236,.85)';
     ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(-r * 0.42, -r * 0.34, r * 0.84, r * 0.34, r * 0.12) : ctx.rect(-r * 0.42, -r * 0.34, r * 0.84, r * 0.34);
+    ctx.moveTo(-bw * 0.4, -bh * 0.18);
+    ctx.lineTo(-bw * 0.2, -bh * 0.8);
+    ctx.lineTo(-bw * 0.02, -bh * 0.8);
+    ctx.lineTo(-bw * 0.02, -bh * 0.18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(bw * 0.06, -bh * 0.18);
+    ctx.lineTo(bw * 0.06, -bh * 0.8);
+    ctx.lineTo(bw * 0.24, -bh * 0.8);
+    ctx.lineTo(bw * 0.42, -bh * 0.18);
+    ctx.closePath();
+    ctx.fill();
+    // body
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-bw, -bh * 0.2, bw * 2, bh * 1.05, bh * 0.34);
+    else ctx.rect(-bw, -bh * 0.2, bw * 2, bh * 1.05);
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    ctx.stroke();
+    // headlight
+    ctx.fillStyle = '#ffe066';
+    ctx.beginPath();
+    ctx.ellipse(bw * 0.84, bh * 0.22, bh * 0.18, bh * 0.14, 0, 0, TAU);
+    ctx.fill();
+    // wheels
+    ctx.fillStyle = '#170b33';
+    ctx.beginPath();
+    ctx.arc(-bw * 0.56, bh * 0.86, bh * 0.42, 0, TAU);
+    ctx.arc(bw * 0.56, bh * 0.86, bh * 0.42, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#b8c2d0';
+    ctx.beginPath();
+    ctx.arc(-bw * 0.56, bh * 0.86, bh * 0.17, 0, TAU);
+    ctx.arc(bw * 0.56, bh * 0.86, bh * 0.17, 0, TAU);
     ctx.fill();
   } else if (shape === 'bee') {
     ctx.fillStyle = '#ffd23f';
     ctx.beginPath();
-    ctx.ellipse(0, 0, r * 0.95, r * 0.62, 0, 0, TAU);
+    ctx.ellipse(0, 0, r * 0.92, r * 0.58, 0, 0, TAU);
     ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = edge;
+    ctx.stroke();
     ctx.fillStyle = '#170b33';
     for (let i = -1; i <= 1; i++) {
       ctx.beginPath();
-      ctx.ellipse(i * r * 0.42, 0, r * 0.1, r * 0.6, 0, 0, TAU);
+      ctx.ellipse(i * r * 0.4, 0, r * 0.09, r * 0.55, 0, 0, TAU);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(255,248,236,.7)';
+    ctx.fillStyle = 'rgba(255,248,236,.75)';
     ctx.beginPath();
-    ctx.ellipse(-r * 0.1, -r * 0.62, r * 0.42, r * 0.22, -0.4, 0, TAU);
-    ctx.ellipse(r * 0.28, -r * 0.6, r * 0.32, r * 0.18, 0.4, 0, TAU);
+    ctx.ellipse(-r * 0.12, -r * 0.58, r * 0.4, r * 0.2, -0.45, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(r * 0.26, -r * 0.56, r * 0.3, r * 0.16, 0.45, 0, TAU);
+    ctx.fill();
+    // stinger and eye
+    ctx.fillStyle = '#170b33';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.92, 0);
+    ctx.lineTo(-r * 1.2, r * 0.16);
+    ctx.lineTo(-r * 0.92, r * 0.26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(r * 0.6, -r * 0.14, r * 0.1, 0, TAU);
     ctx.fill();
   }
   ctx.restore();
@@ -531,26 +665,33 @@ export default {
       const p = clamp(o.t, 0, 1);
       const rot = o.from === 'left' || o.from === 'right' ? 0 : Math.sin(p * 6) * 0.08;
 
-      ctx.save();
-      ctx.strokeStyle = `rgba(255,255,255,${0.2 + p * 0.45})`;
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(o.x, o.y, o.size * 0.62, -Math.PI / 2, -Math.PI / 2 + TAU * p);
-      ctx.stroke();
-      ctx.restore();
-
       drawShape(ctx, o.shape, o.x, o.y, o.size, rot, o.color);
 
-      // the arrow on the shape always says the move: bigger on the hard level,
-      // where it is the thing he reads
+      // the arrow sits above the shape like a road sign, never on top of it, so
+      // the car still reads as a car and the bird as a bird
       const hard = api.level === 'hard';
-      const arrowSize = o.size * (hard ? 0.92 : 0.74);
-      const weight = Math.max(6, o.size * (hard ? 0.14 : 0.11));
+      const signH = o.size * (hard ? 0.62 : 0.46);
+      const signW = signH * 1.24;
+      // the sign sits on the side the shape is heading for, so it stays in frame
+      // and its position agrees with the arrow inside it
+      const gap = o.size * 0.62 + signH * 0.62;
+      let signX = o.x;
+      let signY = o.y;
+      if (o.arrow === 'down') signY = o.y + gap;
+      else if (o.arrow === 'up') signY = o.y - gap;
+      else if (o.arrow === 'right') signX = o.x + gap;
+      else signX = o.x - gap;
       const alpha = clamp((o.t - 0.12) / 0.18, 0, 1);
       if (alpha > 0) {
         ctx.save();
-        ctx.globalAlpha = alpha * (hard ? 1 : 0.92);
-        drawArrow(ctx, o.arrow, o.x, o.y, arrowSize, '#fff8ec', weight);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = 'rgba(23,11,51,.82)';
+        api.roundRect(ctx, signX - signW / 2, signY - signH / 2, signW, signH, signH * 0.34);
+        ctx.fill();
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        drawArrow(ctx, o.arrow, signX, signY, signH * 0.66, o.color, signH * 0.2);
         ctx.restore();
       }
     }
