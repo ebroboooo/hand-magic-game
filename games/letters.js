@@ -24,6 +24,8 @@ const g = {
   path: [],
   hint: null,
   lastHandAt: 0,
+  awayMs: 0,
+  showHint: false,
   hitR: 0,
   dwellR: 0
 };
@@ -274,6 +276,8 @@ export default {
       hitRadius: Math.round(g.hitR),
       dwellRadius: Math.round(g.dwellR),
       knobs: knobs(api),
+      showHint: g.showHint,
+      hintText: g.hintText || null,
       dots: g.dots.map((d) => ({ x: Math.round(d.x), y: Math.round(d.y), lit: d.lit }))
     };
   },
@@ -290,6 +294,9 @@ export default {
         g.smooth.length = 0;
         g.tip = null;
       }
+      g.awayMs = api.now - g.lastHandAt;
+      g.showHint = g.awayMs > 1600;
+      g.hintText = 'ارفع صباعك قدام الكاميرا';
       return;
     }
     g.lastHandAt = api.now;
@@ -316,6 +323,17 @@ export default {
       if (dist < nearD) { nearD = dist; near = d; }
     }
     g.hint = near;
+
+    // gentle nudge when the fingertip is nowhere near the next dot, so the
+    // child is never left guessing. Progress is never touched here.
+    if (nearD > R.hit * 2.1) g.awayMs += dt * 1000;
+    else g.awayMs = 0;
+    if (g.awayMs > 700) {
+      g.showHint = true;
+      g.hintText = nearD > R.hit * 4 ? 'حاول تاني وامشي على النقط' : 'قرّب صباعك من النقطة اللي بتنور';
+    } else {
+      g.showHint = false;
+    }
 
     for (const d of g.dots) {
       if (d.lit) continue;
@@ -372,8 +390,17 @@ export default {
     // the trail the child has already drawn
     if (g.path.length > 1) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(57,224,176,.55)';
-      ctx.lineWidth = Math.max(8, R.dot * 0.9);
+      // a soft band first so the traced part reads as filled, not just dotted
+      ctx.strokeStyle = 'rgba(57,224,176,.28)';
+      ctx.lineWidth = Math.max(18, R.dot * 1.9);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(g.path[0].x, g.path[0].y);
+      for (let i = 1; i < g.path.length; i++) ctx.lineTo(g.path[i].x, g.path[i].y);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(57,224,176,.7)';
+      ctx.lineWidth = Math.max(10, R.dot * 1.15);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -458,6 +485,26 @@ export default {
     api.roundRect(ctx, bx, by, Math.max(14, bw * pct), 14, 7);
     ctx.fill();
 
+    if (g.showHint && !g.done) {
+      const text = g.hintText || 'قرّب صباعك من النقطة اللي بتنور';
+      ctx.save();
+      ctx.font = '800 19px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(text).width;
+      const bw = Math.min(w * 0.9, tw + 40);
+      const by = h * 0.64;
+      ctx.fillStyle = 'rgba(23,11,51,.86)';
+      api.roundRect(ctx, w / 2 - bw / 2, by - 24, bw, 48, 24);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,210,63,.7)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff8ec';
+      ctx.fillText(text, w / 2, by + 1);
+      ctx.restore();
+    }
+
     if (g.done) {
       const a = clamp(1 - (api.now - g.doneAt) / 900, 0, 1);
       ctx.globalAlpha = a;
@@ -477,6 +524,8 @@ export default {
     g.smooth = [];
     g.tip = null;
     g.lit = 0;
+    g.awayMs = 0;
+    g.showHint = false;
   },
 
   result(score) {
