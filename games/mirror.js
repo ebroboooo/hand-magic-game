@@ -22,6 +22,7 @@ function tools(api) {
 
 function setEffect(api, id) {
   g.effect = id;
+  g.looks = (g.looks || 0) + 1;
   api.video.style.filter = id === 'colors'
     ? 'hue-rotate(0deg) saturate(1.7) contrast(1.05)'
     : '';
@@ -73,12 +74,13 @@ export default {
   emoji: '🪞',
   color: '#c084fc',
   needs: 'hand',
-  duration: 0,
+  duration: 45,
   scored: false,
   hint: 'ارفع إيدك وحرّكها قدام الكاميرا',
   tools: (api) => tools(api),
 
   init(api) {
+    g.looks = 0;
     g.t = 0;
     g.hats.clear();
     setEffect(api, 'hats');
@@ -154,13 +156,14 @@ export default {
     g.hats.clear();
   },
 
-  result() {
+  result(score, api) {
+    const looks = (g.looks || 0);
     return {
-      stars: 0,
-      emoji: '🪞',
+      stars: looks >= 6 ? 3 : looks >= 3 ? 2 : 1,
       title: 'كانت مراية سحرية!',
       big: '',
-      unit: 'جرّب لعبة تانية'
+      unit: 'شوفت نفسك ' + looks + ' مرة',
+      lines: [{ label: 'مرات', value: String(looks) }]
     };
   }
 };
