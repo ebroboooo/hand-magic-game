@@ -8,7 +8,7 @@ const EFFECTS = [
   { id: 'sparkles', emoji: '✨', label: 'بريق' }
 ];
 
-const g = { effect: 'hats', t: 0, hats: new Map() };
+const g = { effect: 'hats', t: 0, hats: new Map(), moves: 0, travel: 0, lastTip: null };
 
 function tools(api) {
   return EFFECTS.map((e) => ({
@@ -22,7 +22,6 @@ function tools(api) {
 
 function setEffect(api, id) {
   g.effect = id;
-  g.looks = (g.looks || 0) + 1;
   api.video.style.filter = id === 'colors'
     ? 'hue-rotate(0deg) saturate(1.7) contrast(1.05)'
     : '';
@@ -80,7 +79,9 @@ export default {
   tools: (api) => tools(api),
 
   init(api) {
-    g.looks = 0;
+    g.moves = 0;
+    g.travel = 0;
+    g.lastTip = null;
     g.t = 0;
     g.hats.clear();
     setEffect(api, 'hats');
@@ -88,6 +89,22 @@ export default {
 
   update(dt, api) {
     g.t += dt;
+    // What this game is actually about: waving your hand in the magic mirror.
+    // Count real hand travel, one حركة for each full stroke across the screen.
+    // (It used to count filter-button presses, so a child who just looked at
+    // himself scored 1 and got 3 coins.)
+    const mh = api.hands && api.hands[0];
+    if (mh) {
+      const step = Math.min(api.w || 360, api.h || 640) * 0.35;
+      if (g.lastTip) {
+        const d = Math.hypot(mh.tip.x - g.lastTip.x, mh.tip.y - g.lastTip.y);
+        if (d < step * 3) g.travel += d;      // a tracking jump is not a move
+      }
+      g.lastTip = { x: mh.tip.x, y: mh.tip.y };
+      while (g.travel >= step) { g.travel -= step; g.moves++; }
+    } else {
+      g.lastTip = null;
+    }
     if (g.effect === 'colors') {
       api.video.style.filter = `hue-rotate(${Math.round(g.t * 90) % 360}deg) saturate(1.7) contrast(1.05)`;
     }
@@ -156,15 +173,24 @@ export default {
     g.hats.clear();
   },
 
-  result(score, api) {
-    const looks = (g.looks || 0);
+  debug(api) {
     return {
-      stars: looks >= 6 ? 3 : looks >= 3 ? 2 : 1,
+      effect: g.effect, moves: g.moves, travel: Math.round(g.travel),
+      hands: (api.hands || []).length,
+      tip: api.hands && api.hands[0] ? { x: Math.round(api.hands[0].tip.x), y: Math.round(api.hands[0].tip.y) } : null,
+      step: Math.round(Math.min(api.w || 360, api.h || 640) * 0.35)
+    };
+  },
+
+  result(score, api) {
+    const moves = (g.moves || 0);
+    return {
+      stars: moves >= 20 ? 3 : moves >= 10 ? 2 : 1,
       title: 'كانت مراية سحرية!',
-      coinBase: looks,
-      big: '',
-      unit: 'شوفت نفسك ' + looks + ' مرة',
-      lines: [{ label: 'مرات', value: String(looks) }]
+      coinBase: moves,
+      big: String(moves),
+      unit: 'حركة قدام المراية',
+      lines: [{ label: 'حركات', value: String(moves) }]
     };
   }
 };
