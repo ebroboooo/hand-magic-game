@@ -27,7 +27,9 @@ const g = {
   awayMs: 0,
   showHint: false,
   hitR: 0,
-  dwellR: 0
+  dwellR: 0,
+  lastAccept: null,       // where the fingertip was when it took the last dot
+  minStep: 18             // how far it must travel from there before another counts
 };
 
 function buildLetter(ch) {
@@ -219,6 +221,21 @@ function fitBox(api) {
   const R = radii(api);
   g.hitR = R.hit;
   g.dwellR = R.dwell;
+  // how far the fingertip must travel before another dot counts, as a share of
+  // the spacing between this letter's own dots (not a fixed pixel count, so it
+  // works the same on a small phone and a big one)
+  let sp = 0;
+  for (let i = 0; i < g.dots.length; i++) {
+    let best = Infinity;
+    for (let j = 0; j < g.dots.length; j++) {
+      if (i === j) continue;
+      const dd = Math.hypot(g.dots[i].x - g.dots[j].x, g.dots[i].y - g.dots[j].y);
+      if (dd < best) best = dd;
+    }
+    if (best < Infinity) sp += best;
+  }
+  sp = g.dots.length > 1 ? sp / g.dots.length : 24;
+  g.minStep = clamp(sp * 0.5, 10, 34);
 }
 
 function nextLetter(api) {
@@ -230,6 +247,7 @@ function nextLetter(api) {
   g.done = false;
   g.path = [];
   g.hint = null;
+  g.lastAccept = null;
   fitBox(api);
 }
 
@@ -259,10 +277,22 @@ export default {
     g.tip = null;
     g.hint = null;
     g.dotsEntry = null;
+    g.lastAccept = null;
     nextLetter(api);
   },
 
   layout: fitBox,
+
+  // a test can put one letter on screen (ا, ر, ض …) instead of the shuffled queue
+  setLetter(ch, api) {
+    g.queue = [];
+    g.letter = buildLetter(ch);
+    g.done = false;
+    g.path = [];
+    g.hint = null;
+    g.lastAccept = null;
+    fitBox(api);
+  },
 
   debug(api) {
     return {
@@ -335,16 +365,24 @@ export default {
       g.showHint = false;
     }
 
+    // A dot is taken only by a finger that is MOVING: it has to travel minStep
+    // away from the spot where it took the last one. This replaced the old
+    // 480ms dwell, which let a still fingertip walk the whole path by itself.
+    const moved = !g.lastAccept ||
+      Math.hypot(tip.x - g.lastAccept.x, tip.y - g.lastAccept.y) >= g.minStep;
     for (const d of g.dots) {
       if (d.lit) continue;
       const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
-      if (dist <= R.hit) { take(d, api); continue; }
-      if (d === near && dist <= R.dwell) {
-        d.dwell += dt;
-        if (d.dwell * 1000 >= dwellMs(api)) take(d, api);
-      } else {
-        d.dwell = 0;
-      }
+      if (dist > R.hit || !moved) { d.dwell = 0; continue; }
+      take(d, api);
+      g.lastAccept = { x: tip.x, y: tip.y };
+      break;                     // one dot per frame at most
+    }
+
+    // sitting on a dot without moving: tell him what to do instead of taking it
+    if (!moved && nearD <= R.hit) {
+      g.showHint = true;
+      g.hintText = 'حرّك صباعك على النقط';
     }
 
     if (!g.hint || g.hint.lit) {
