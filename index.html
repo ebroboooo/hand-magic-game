@@ -5,90 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#170b33">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>لعبة اليد السحرية</title>
-<style>
-  :root{
-    --ink:#1a0b3d;
-    --sun:#ffd23f;
-    --pink:#ff4d8d;
-    --mint:#39e0b0;
-    --sky:#39b6ff;
-    --cream:#fff8ec;
-  }
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;height:100%;overflow:hidden;background:#170b33;
-    font-family:"SF Arabic","Geeza Pro","Noto Naskh Arabic","Noto Sans Arabic",Tahoma,system-ui,-apple-system,sans-serif;
-    color:#fff;touch-action:none;overscroll-behavior:none}
-  #cam,#stage{position:fixed;inset:0;width:100%;height:100%}
-  #cam{object-fit:cover;transform:scaleX(-1);background:#0d0620}
-  #stage{pointer-events:none}
-
-  /* HUD */
-  #hud{position:fixed;inset:0;pointer-events:none;display:none}
-  #hud.on{display:block}
-  .pill{position:absolute;top:calc(12px + env(safe-area-inset-top));
-    display:flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;
-    background:rgba(23,11,51,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
-    font-weight:800;font-size:clamp(18px,5.2vw,26px);line-height:1;box-shadow:0 6px 18px rgba(0,0,0,.28)}
-  #scoreBox{inset-inline-start:12px}
-  #timeBox{inset-inline-end:12px}
-  #scoreBox .n{color:var(--sun);font-variant-numeric:tabular-nums}
-  #timeBox .n{color:#fff;font-variant-numeric:tabular-nums}
-  #timeBox.warn .n{color:#ff8a8a}
-  #barWrap{position:absolute;top:calc(64px + env(safe-area-inset-top));inset-inline:14px;height:12px;
-    border-radius:999px;background:rgba(255,255,255,.18);overflow:hidden}
-  #bar{height:100%;width:100%;border-radius:999px;background:linear-gradient(90deg,var(--mint),var(--sun));transition:width .2s linear}
-
-  #fsBtn{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));inset-inline-start:14px;
-    pointer-events:auto;border:0;border-radius:999px;padding:10px 18px;font:inherit;font-weight:800;font-size:16px;
-    background:rgba(23,11,51,.7);color:#fff;display:none;align-items:center;gap:8px}
-  #fsBtn.on{display:inline-flex}
-
-  /* Screens */
-  .screen{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;
-    gap:14px;padding:26px 20px calc(26px + env(safe-area-inset-bottom));text-align:center;z-index:10}
-  .screen.on{display:flex}
-  .veil{background:radial-gradient(120% 90% at 50% 0%,#2b1364 0%,#170b33 60%,#0b0419 100%)}
-  .glass{background:rgba(13,6,32,.82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-
-  h1{font-size:clamp(30px,9.5vw,46px);line-height:1.15;margin:0;font-weight:900;letter-spacing:0}
-  h1 .pop{color:var(--sun);display:inline-block;transform:rotate(-3deg)}
-  .lead{font-size:clamp(17px,4.8vw,21px);line-height:1.5;margin:0;font-weight:700;color:#e7ddff;max-width:22em}
-  .big-emoji{font-size:clamp(58px,20vw,96px);line-height:1;filter:drop-shadow(0 10px 22px rgba(0,0,0,.45))}
-
-  button.play{border:0;cursor:pointer;font:inherit;font-weight:900;
-    font-size:clamp(24px,7vw,32px);color:var(--ink);padding:20px 46px;border-radius:999px;
-    background:linear-gradient(180deg,#ffe57a,var(--sun));box-shadow:0 12px 0 #b8860b,0 18px 34px rgba(0,0,0,.42);
-    transition:transform .08s ease,box-shadow .08s ease;display:inline-flex;align-items:center;gap:12px}
-  button.play:active{transform:translateY(6px);box-shadow:0 6px 0 #b8860b,0 10px 20px rgba(0,0,0,.4)}
-  button.ghost{border:2px solid rgba(255,255,255,.35);background:transparent;color:#fff;font:inherit;font-weight:800;
-    font-size:17px;padding:12px 22px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
-
-  .privacy{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));inset-inline:16px;text-align:center;
-    font-size:13.5px;line-height:1.55;color:#c9bdf0;font-weight:600;max-width:34em;margin:0 auto}
-  .privacy b{color:#fff}
-  .fsHint{font-size:14px;color:#bfb2ea;font-weight:700;display:flex;align-items:center;gap:8px;justify-content:center}
-
-  .spin{width:56px;height:56px;border-radius:50%;border:6px solid rgba(255,255,255,.2);
-    border-top-color:var(--sun);animation:sp 1s linear infinite}
-  @keyframes sp{to{transform:rotate(360deg)}}
-
-  .score-big{font-size:clamp(64px,22vw,104px);font-weight:900;line-height:1;color:var(--sun);
-    font-variant-numeric:tabular-nums;text-shadow:0 8px 26px rgba(255,210,63,.35)}
-  .stars{font-size:clamp(30px,10vw,44px);letter-spacing:6px;line-height:1}
-
-  #handHint{position:fixed;inset-inline:0;bottom:calc(26px + env(safe-area-inset-bottom));display:none;
-    justify-content:center;z-index:6;pointer-events:none}
-  #handHint.on{display:flex}
-  #handHint div{background:rgba(23,11,51,.78);border-radius:999px;padding:12px 22px;font-weight:800;font-size:clamp(16px,4.6vw,20px);
-    display:flex;align-items:center;gap:10px;animation:pulse 1.6s ease-in-out infinite}
-  @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
-
-  #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(80px + env(safe-area-inset-bottom));
-    background:rgba(23,11,51,.92);padding:12px 20px;border-radius:16px;font-weight:700;font-size:15px;line-height:1.5;
-    max-width:88vw;display:none;z-index:20}
-  #toast.on{display:block}
-</style>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="تمانية ألعاب حركة للأطفال بتشتغل بكاميرا الموبايل. مفيش تسجيل ومفيش إعلانات.">
+<title>ألعاب الحركة</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <video id="cam" playsinline muted autoplay webkit-playsinline></video>
@@ -98,30 +19,43 @@
     <div class="pill" id="scoreBox"><span aria-hidden="true">⭐</span><span class="n" id="score">0</span></div>
     <div class="pill" id="timeBox"><span aria-hidden="true">⏱️</span><span class="n" id="secs">60</span></div>
     <div id="barWrap"><div id="bar"></div></div>
-    <button id="fsBtn" type="button">📺 ملء الشاشة</button>
+    <div id="tools"></div>
+    <button id="fsBtn" class="hudbtn" type="button" aria-label="ملء الشاشة">📺</button>
+    <button id="homeBtn" class="hudbtn" type="button" aria-label="رجوع للألعاب">🏠</button>
   </div>
 
-  <div id="handHint"><div><span aria-hidden="true">🖐️</span><span>ارفع إيدك قدام الكاميرا</span></div></div>
+  <div id="handHint"><div><span aria-hidden="true">🖐️</span><span id="hintText">ارفع إيدك قدام الكاميرا</span></div></div>
 
-  <section class="screen veil on" id="scr-start">
+  <section class="screen veil on" id="scr-intro">
     <div class="big-emoji" aria-hidden="true">🖐️✨</div>
-    <h1>لعبة <span class="pop">اليد</span> السحرية</h1>
-    <p class="lead">حرّك إيدك في الهوا وفرقع كل اللي بيطير</p>
-    <button class="play" id="btnStart" type="button">▶ ابدأ اللعب</button>
-    <p class="fsHint">📺 هتلعب على التلفزيون؟ دوس «ملء الشاشة»</p>
+    <h1>ألعاب <span class="pop">الحركة</span></h1>
+    <p class="lead">تمانية ألعاب بتشتغل بحركة جسمك قدام الكاميرا</p>
+    <button class="play" id="btnStart" type="button">▶ يلا نلعب</button>
+    <p class="fsHint">📺 هتلعب على التلفزيون؟ دوس «ملء الشاشة» جوه اللعبة</p>
     <p class="privacy"><b>الكاميرا شغّالة جوّه الموبايل بس.</b><br>مفيش فيديو بيتسجّل، ومفيش صورة بتطلع من الجهاز.<br>مفيش إعلانات، ومفيش حساب، ومفيش بيانات بتتبعت لحد.</p>
   </section>
 
   <section class="screen veil" id="scr-loading">
     <div class="spin" aria-hidden="true"></div>
     <h1>بنجهّز اللعبة…</h1>
-    <p class="lead">ثانية واحدة ونجهز الكاميرا</p>
+    <p class="lead" id="loadingText">ثانية واحدة ونجهز الكاميرا</p>
+  </section>
+
+  <section class="screen veil-cam" id="scr-menu">
+    <div class="brand">
+      <h1>ألعاب <span class="pop">الحركة</span></h1>
+      <p class="sub">اختار لعبة وحرّك إيدك</p>
+    </div>
+    <div id="gameGrid"></div>
+    <div class="menuFoot">
+      <p class="privacy"><b>الكاميرا على جهازك بس.</b> مفيش تسجيل، مفيش رفع، مفيش إعلانات، ومفيش حساب.</p>
+    </div>
   </section>
 
   <section class="screen glass" id="scr-denied">
     <div class="big-emoji" aria-hidden="true">📷</div>
     <h1>محتاجين الكاميرا</h1>
-    <p class="lead">اللعبة بتشتغل بحركة إيدك، فمحتاجة تشوف الكاميرا.<br>
+    <p class="lead" id="deniedText">الألعاب بتشتغل بحركة جسمك، فمحتاجة تشوف الكاميرا.<br>
       دوس على علامة الكاميرا اللي في شريط المتصفح فوق، واختار <b>«سماح»</b>، وبعدين دوس «حاول تاني».</p>
     <button class="play" id="btnRetryCam" type="button">🔄 حاول تاني</button>
     <p class="privacy">مفيش حاجة بتتسجّل. الصورة بتفضل على جهازك.</p>
@@ -138,12 +72,15 @@
     <div class="stars" id="endStars" aria-hidden="true">⭐⭐⭐</div>
     <h1 id="endTitle">خلص الوقت!</h1>
     <div class="score-big" id="endScore">0</div>
-    <p class="lead">نقطة</p>
-    <button class="play" id="btnAgain" type="button">🔁 العب تاني</button>
+    <p class="lead" id="endUnit">نقطة</p>
+    <div class="endrow">
+      <button class="play" id="btnAgain" type="button">🔁 العب تاني</button>
+      <button class="ghost" id="btnMenu" type="button">🏠 الألعاب</button>
+    </div>
   </section>
 
   <div id="toast" role="status"></div>
 
-  <script type="module" src="game.js"></script>
+  <script type="module" src="main.js"></script>
 </body>
 </html>
