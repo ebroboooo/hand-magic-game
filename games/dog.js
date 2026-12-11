@@ -20,6 +20,15 @@ const CAM_H = 1.18;        // camera height above the road
 const HORIZON = 0.34;      // horizon, fraction of the screen height
 const FOCAL = 1.15;        // focal length, times the screen height
 const LANE_HOLD = 0.30;    // how far he must lean before the lane changes
+const CALIB_MS = 2000;     // he stands still this long and we learn his stand
+const SLIDE_ON = 0.28;     // shoulders this far below his own stand, in torsos
+const SLIDE_OFF = 0.16;    // and back above this to stand up again (hysteresis)
+const SLIDE_HOLD = 0.25;   // seconds the duck must last before it counts
+const LANE_DEAD = 0.34;    // dead zone either side of his centre, in torsos
+const LANE_HOLD_MS = 180;  // a side must be held this long before the lane moves
+const POSE_MIN_VIS = 0.5;  // both shoulders at least this visible to be believed
+const JITTER_MAX = 0.34;   // shoulder wobble per frame that means "not reliable"
+const DIM_MS = 700;        // low confidence for this long shows the light hint
 const JUMP_H = 1.05;       // leap height in world units
 const JUMP_T = 0.62;       // seconds in the air
 const FONT = '"SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
@@ -48,11 +57,54 @@ const g = {
   seen: false,
   framing: 'none',
   seenAt: 0,
+  // what his body is doing, measured against his own stand (see readBody)
+  cal: { n: 0, sy: 0, sx: 0, tr: 0, progress: 0 },
+  base: { ok: false, shY: 0, shX: 0, torso: 0 },
+  slideOn: false,
+  slideHold: 0,
+  slideDrop: 0,
+  poseOk: false,
+  jitter: 0,
+  lastShY: null,
+  lowLight: false,
+  dim: 0,
+  laneWant: 1,
+  laneAt: 0,
   knobs: { approach: 1.8, gap: 0.5, speed: 1 }
 };
 
 function knobs(api) {
   return (api.diff && api.diff.dog) || { approach: 1.8, gap: 0.5, speed: 1 };
+}
+
+// His body as the game needs it: heights in units of his own torso, so the
+// same duck reads the same on a phone held near or far, tall child or small.
+function readBody(api) {
+  const out = { ok: false, shY: 0, shX: 0, hipY: 0, torso: 0, conf: 0 };
+  const pose = api.pose;
+  if (!pose || !pose.visible) return out;
+  const w = api.w || 1;
+  const h = api.h || 1;
+  const pts = pose.points || [];
+  let shY, shX, hipY;
+  if (pts.length >= 25 && pts[11] && pts[12] && pts[23] && pts[24]) {
+    shY = (pts[11].y + pts[12].y) / 2 / h;
+    shX = (pts[11].x + pts[12].x) / 2 / w;
+    hipY = (pts[23].y + pts[24].y) / 2 / h;
+  } else if (pose.shoulder && pose.hip) {
+    shY = pose.shoulder.y / h;
+    shX = pose.shoulder.x / w;
+    hipY = pose.hip.y / h;
+  } else {
+    return out;
+  }
+  out.shY = shY;
+  out.shX = shX;
+  out.hipY = hipY;
+  out.torso = hipY - shY;
+  out.conf = pose.confidence == null ? 1 : pose.confidence;
+  out.ok = out.conf >= POSE_MIN_VIS && out.torso >= 0.03;
+  return out;
 }
 
 function camX() {
@@ -783,6 +835,18 @@ export default {
     g.seen = false;
     g.framing = 'none';
     g.seenAt = 0;
+    g.cal = { n: 0, sy: 0, sx: 0, tr: 0, progress: 0 };
+    g.base = { ok: false, shY: 0, shX: 0, torso: 0 };
+    g.slideOn = false;
+    g.slideHold = 0;
+    g.slideDrop = 0;
+    g.poseOk = false;
+    g.jitter = 0;
+    g.lastShY = null;
+    g.lowLight = false;
+    g.dim = 0;
+    g.laneWant = 1;
+    g.laneAt = 0;
     g.knobs = knobs(api);
   },
 
@@ -798,6 +862,13 @@ export default {
       dogY: Math.round(g.dogY * 100) / 100,
       air: g.air,
       slide: Math.round(g.slide * 100) / 100,
+      slideOn: g.slideOn,
+      drop: Math.round(g.slideDrop * 100) / 100,
+      jitter: Math.round(g.jitter * 100) / 100,
+      poseOk: g.poseOk,
+      lowLight: g.lowLight,
+      base: g.base.ok ? { shY: Math.round(g.base.shY * 1000) / 1000, torso: Math.round(g.base.torso * 1000) / 1000 } : null,
+      calib: g.phase === 'calib' ? { progress: Math.round((g.cal.progress || 0) * 100) / 100, n: g.cal.n } : null,
       obstacles: g.obstacles.map((o) => ({ kind: o.spec.kind, lane: o.lane, z: Math.round(o.z * 10) / 10, hit: !!o.hit, passed: !!o.passed })),
       knobs: g.knobs
     };
@@ -812,26 +883,110 @@ export default {
     g.knobs = knobs(api);
 
     const pose = api.pose;
+    const body = readBody(api);
     g.seen = !!(pose && pose.visible);
+    g.poseOk = body.ok;
     if (g.seen) {
       g.framing = pose.framing || 'good';
       g.seenAt = api.now;
-      if (pose.shoulder && g.phase === 'play') {
-        // his place on screen picks the lane: left, middle or right
-        const t = clamp((pose.shoulder.x / api.w - 0.5) / 0.36, -1, 1);
-        const want = t < -LANE_HOLD ? 0 : t > LANE_HOLD ? 2 : 1;
-        if (want !== g.lane) {
-          g.lane = want;
-          api.boop && api.boop(want === 1 ? 440 : 520);
-        }
-        g.dogX = lerp(g.dogX, laneX(g.lane), clamp(dt * 9, 0, 1));
-      }
-      if (pose.action === 'jump' && !g.air && g.prep <= 0 && g.dogY <= 0.01 && g.phase === 'play') g.prep = 0.1;
-      if (pose.action === 'duck' && g.phase === 'play') g.slide = Math.min(1, g.slide + dt * 11);
-      else g.slide = Math.max(0, g.slide - dt * 5);
-    } else {
-      if (api.now - g.seenAt > 1400) g.framing = 'none';
+    } else if (api.now - g.seenAt > 1400) {
+      g.framing = 'none';
+    }
+
+    // ---- his stand: two seconds of standing still, so the slide can be a
+    // measured drop from it instead of a guess
+    if (g.phase === 'calib') {
+      g.scroll += dt * 3;
+      g.run += dt * 0.6;
       g.slide = Math.max(0, g.slide - dt * 6);
+      if (body.ok) {
+        g.cal.n += 1;
+        g.cal.sy += body.shY;
+        g.cal.sx += body.shX;
+        g.cal.tr += body.torso;
+      }
+      g.cal.progress = clamp(g.phaseAt / CALIB_MS, 0, 1);
+      const need = Math.round((CALIB_MS / 1000) * 15);
+      if (g.phaseAt >= CALIB_MS && g.cal.n >= need) {
+        g.base.shY = g.cal.sy / g.cal.n;
+        g.base.shX = g.cal.sx / g.cal.n;
+        g.base.torso = g.cal.tr / g.cal.n;
+        g.base.ok = true;
+        g.phase = 'play';
+        g.phaseAt = 0;
+        g.nextAt = api.now + 700;
+        api.boop && api.boop(660);
+      } else if (g.phaseAt >= CALIB_MS * 2.4) {
+        // he never stood clear: play anyway, but never guess a slide
+        g.base.ok = false;
+        g.phase = 'play';
+        g.phaseAt = 0;
+        g.nextAt = api.now + 700;
+      }
+      return;
+    }
+
+    if (g.phase === 'play') {
+      // how far his shoulders are below his own stand, in torso heights
+      const drop = g.base.ok && body.ok ? (body.shY - g.base.shY) / body.torso : 0;
+      g.slideDrop = drop;
+
+      // landmarks that jump around mean the camera is guessing: believe nothing
+      if (body.ok) {
+        if (g.lastShY != null) {
+          const d = Math.abs(body.shY - g.lastShY) / body.torso;
+          g.jitter += (d - g.jitter) * 0.25;
+        }
+        g.lastShY = body.shY;
+      } else {
+        g.jitter = 0;
+        g.lastShY = null;
+      }
+      const steady = body.ok && g.jitter < JITTER_MAX;
+      g.lowLight = !body.ok || g.jitter >= JITTER_MAX;
+      g.dim = g.lowLight ? g.dim + dt * 1000 : 0;
+
+      // the slide: a real drop, held, with hysteresis, and standing by default
+      if (!steady) {
+        g.slideHold = 0;
+        g.slideOn = false;
+      } else if (!g.slideOn) {
+        g.slideHold = drop > SLIDE_ON ? g.slideHold + dt * 1000 : 0;
+        if (g.slideHold >= SLIDE_HOLD * 1000) g.slideOn = true;
+      } else if (drop < SLIDE_OFF) {
+        g.slideOn = false;
+        g.slideHold = 0;
+      }
+      g.slide = g.slideOn ? Math.min(1, g.slide + dt * 11) : Math.max(0, g.slide - dt * 5);
+
+      // let the stand drift with small shifts (the phone tilted a little, he
+      // settled lower), but never while a duck is in progress, so a held
+      // posture cannot stay a duck for the whole round
+      if (steady && !g.slideOn && Math.abs(drop) < SLIDE_OFF) {
+        // only the height drifts: his side of the screen is the lane, so the
+        // centre has to stay where he calibrated it
+        const k = clamp(dt * 0.9, 0, 0.06);
+        g.base.shY += (body.shY - g.base.shY) * k;
+        g.base.torso += (body.torso - g.base.torso) * k;
+      }
+
+      // the lane: his side of his own centre, dead zone in the middle, and a
+      // side has to be held before the lane moves
+      if (steady) {
+        const off = ((body.shX - g.base.shX) * api.w) / Math.max(1, body.torso * api.h);
+        const want = off < -LANE_DEAD ? 0 : off > LANE_DEAD ? 2 : 1;
+        if (want !== g.laneWant) {
+          g.laneWant = want;
+          g.laneAt = api.now;
+        }
+        if (g.laneWant !== g.lane && api.now - g.laneAt >= LANE_HOLD_MS) {
+          g.lane = g.laneWant;
+          api.boop && api.boop(g.lane === 1 ? 440 : 520);
+        }
+      }
+      g.dogX = lerp(g.dogX, laneX(g.lane), clamp(dt * 9, 0, 1));
+
+      if (pose && pose.action === 'jump' && !g.air && g.prep <= 0 && g.dogY <= 0.01) g.prep = 0.1;
     }
 
     // a small crouch first, so the leap has anticipation
@@ -862,7 +1017,7 @@ export default {
     if (g.phase === 'teach') {
       g.scroll += dt * 3;
       g.run += dt;
-      if (g.phaseAt > 3000) { g.phase = 'play'; g.phaseAt = 0; g.nextAt = api.now + 700; }
+      if (g.phaseAt > 3000) { g.phase = 'calib'; g.phaseAt = 0; g.cal = { n: 0, sy: 0, sx: 0, tr: 0, progress: 0 }; }
       return;
     }
 
@@ -1011,8 +1166,47 @@ export default {
         ctx.restore();
       }
 
-      if (g.framing !== 'good') {
-        const msg = g.framing === 'none' ? 'قف قدام الكاميرا' : 'ابعد شوية لورا';
+      // what the game thinks his body is doing, so a wrong read is visible
+      const laneWord = g.lane === 0 ? 'شمال' : g.lane === 2 ? 'يمين' : 'وسط';
+      const chips = [
+        { text: g.slideOn ? 'نايم' : 'واقف', col: g.slideOn ? '#39e0b0' : '#fff8ec' },
+        { text: laneWord, col: '#fff8ec' }
+      ];
+      let chipY = h - 222;
+      ctx.save();
+      ctx.font = '800 17px ' + FONT;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      let chipW = 74;
+      for (const c of chips) {
+        const tw = ctx.measureText(c.text).width;
+        chipW = Math.max(74, tw + 34);
+        ctx.fillStyle = 'rgba(16,26,46,.74)';
+        api.roundRect(ctx, 14, chipY, chipW, 38, 19);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,248,236,.22)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = c.col;
+        ctx.fillText(c.text, 14 + chipW / 2, chipY + 20);
+        chipY += 46;
+      }
+      // how far his shoulders are below his own stand, against the slide line
+      const mw = chipW;
+      const mh = 10;
+      const mv = clamp((g.slideDrop || 0) / (SLIDE_ON * 1.4), 0, 1);
+      ctx.fillStyle = 'rgba(16,26,46,.66)';
+      api.roundRect(ctx, 14, chipY + 4, mw, mh, 5);
+      ctx.fill();
+      ctx.fillStyle = g.slideOn ? '#39e0b0' : '#7fc4f2';
+      api.roundRect(ctx, 14, chipY + 4, Math.max(6, mw * mv), mh, 5);
+      ctx.fill();
+      ctx.restore();
+
+      const msg = g.framing === 'none' ? 'قف قدام الكاميرا'
+        : g.framing !== 'good' ? 'ابعد شوية لورا'
+          : (g.lowLight && g.dim > DIM_MS ? 'النور وحش شوية، قرب من الكاميرا' : null);
+      if (msg) {
         ctx.save();
         ctx.font = '800 17px ' + FONT;
         const tw = ctx.measureText(msg).width;
@@ -1033,6 +1227,71 @@ export default {
     }
 
     if (g.phase === 'teach') this.drawTeach(ctx, api);
+    if (g.phase === 'calib') this.drawCalib(ctx, api);
+  },
+
+  // The stand check: he holds still, a ring fills, and the bar shows the
+  // shoulder height that got captured, so he can see it took.
+  drawCalib(ctx, api) {
+    const w = api.w;
+    const h = api.h;
+    const prog = clamp(g.cal.progress || 0, 0, 1);
+    const shNow = g.cal.n ? g.cal.sy / g.cal.n : 0;
+    ctx.save();
+    ctx.fillStyle = 'rgba(10,17,34,.55)';
+    ctx.fillRect(0, 0, w, h);
+    const pw = Math.min(w - 44, 330);
+    const ph = 306;
+    const px = (w - pw) / 2;
+    const py = h * 0.17;
+    ctx.fillStyle = 'rgba(16,26,46,.95)';
+    api.roundRect(ctx, px, py, pw, ph, 26);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(127,196,242,.4)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd23f';
+    ctx.font = '900 30px ' + FONT;
+    ctx.fillText('قف مستقيم', w / 2, py + 44);
+    ctx.fillStyle = 'rgba(255,248,236,.85)';
+    ctx.font = '800 16px ' + FONT;
+    ctx.fillText('ثبت ثانيتين وأنا أقيس طولك', w / 2, py + 80);
+
+    const r = 52;
+    const ccx = w / 2;
+    const ccy = py + 158;
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255,248,236,.16)';
+    ctx.beginPath();
+    ctx.arc(ccx, ccy, r, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = prog >= 1 ? '#39e0b0' : '#7fc4f2';
+    ctx.beginPath();
+    ctx.arc(ccx, ccy, r, -Math.PI / 2, -Math.PI / 2 + TAU * prog);
+    ctx.stroke();
+    ctx.fillStyle = '#fff8ec';
+    ctx.font = '900 24px ' + FONT;
+    ctx.fillText(Math.round(prog * 100) + '%', ccx, ccy);
+
+    const bw = pw - 64;
+    const bx = px + 32;
+    const by = py + 232;
+    ctx.fillStyle = 'rgba(255,248,236,.16)';
+    api.roundRect(ctx, bx, by, bw, 14, 7);
+    ctx.fill();
+    if (g.cal.n) {
+      ctx.fillStyle = '#39e0b0';
+      api.roundRect(ctx, bx, by, Math.max(8, bw * clamp(shNow, 0, 1)), 14, 7);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,248,236,.82)';
+    ctx.font = '800 14px ' + FONT;
+    ctx.fillText(g.cal.n ? 'كتفك عند ' + Math.round(shNow * 100) + '% من الكادر' : 'مش شايفك، قرب من الكاميرا', w / 2, by + 34);
+    ctx.restore();
   },
 
   drawTeach(ctx, api) {
