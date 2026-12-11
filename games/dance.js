@@ -187,7 +187,7 @@ function drawAvatar(ctx, api, moveId, t) {
   const w = api.w;
   const h = api.h;
   const cx = w / 2;
-  const cy = h * 0.2;
+  const cy = h * 0.25;
   const s = Math.min(w, h) * 0.075;
   const k = Math.sin(t * 3) * 0.04;
   const lean = moveId === 'leanLeft' ? -0.28 : moveId === 'leanRight' ? 0.28 : 0;
@@ -360,7 +360,7 @@ export default {
     // stage
     ctx.save();
     ctx.globalAlpha = 0.25;
-    const glow = ctx.createRadialGradient(w / 2, h * 0.2, 10, w / 2, h * 0.2, Math.min(w, h) * 0.5);
+    const glow = ctx.createRadialGradient(w / 2, h * 0.25, 10, w / 2, h * 0.25, Math.min(w, h) * 0.5);
     glow.addColorStop(0, '#ffd23f');
     glow.addColorStop(1, 'rgba(255,210,63,0)');
     ctx.fillStyle = glow;
@@ -390,7 +390,7 @@ export default {
       ctx.font = '900 26px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
       const tw = ctx.measureText(g.move.label).width;
       const bw = tw + 48;
-      const by = h * 0.38;
+      const by = h * 0.43;
       ctx.fillStyle = 'rgba(23,11,51,.82)';
       api.roundRect(ctx, w / 2 - bw / 2, by - 28, bw, 56, 28);
       ctx.fill();
@@ -405,10 +405,10 @@ export default {
       const p = clamp((api.now - g.since) / g.window, 0, 1);
       ctx.save();
       ctx.fillStyle = 'rgba(255,255,255,.2)';
-      api.roundRect(ctx, w * 0.15, h * 0.46, w * 0.7, 12, 6);
+      api.roundRect(ctx, w * 0.15, h * 0.5, w * 0.7, 12, 6);
       ctx.fill();
       ctx.fillStyle = '#ffd23f';
-      api.roundRect(ctx, w * 0.15, h * 0.46, Math.max(12, w * 0.7 * (1 - p)), 12, 6);
+      api.roundRect(ctx, w * 0.15, h * 0.5, Math.max(12, w * 0.7 * (1 - p)), 12, 6);
       ctx.fill();
       ctx.restore();
     }
@@ -420,7 +420,7 @@ export default {
     const startX = w / 2 - ((n - 1) * dotR * 2.4) / 2;
     for (let i = 0; i < n; i++) {
       ctx.beginPath();
-      ctx.arc(startX + i * dotR * 2.4, h * 0.56, dotR, 0, TAU);
+      ctx.arc(startX + i * dotR * 2.4, h * 0.59, dotR, 0, TAU);
       ctx.fillStyle = i < g.index ? '#39e0b0' : 'rgba(255,255,255,.3)';
       ctx.fill();
     }
@@ -434,10 +434,10 @@ export default {
       ctx.font = '800 20px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
       ctx.fillStyle = 'rgba(23,11,51,.86)';
       const tw = ctx.measureText(g.hint).width;
-      api.roundRect(ctx, w / 2 - (tw + 40) / 2, h * 0.64 - 24, tw + 40, 48, 24);
+      api.roundRect(ctx, w / 2 - (tw + 40) / 2, h * 0.68 - 24, tw + 40, 48, 24);
       ctx.fill();
       ctx.fillStyle = '#fff8ec';
-      ctx.fillText(g.hint, w / 2, h * 0.64 + 1);
+      ctx.fillText(g.hint, w / 2, h * 0.68 + 1);
       ctx.restore();
     }
 
