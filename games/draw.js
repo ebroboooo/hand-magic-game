@@ -319,13 +319,18 @@ export default {
     clearLayer();
   },
 
-  result() {
+  result(score, api) {
+    const strokes = (g.strokes || []).length;
+    const points = (g.strokes || []).reduce((n, s) => n + (s.pts ? s.pts.length : 0), 0);
     return {
-      stars: 0,
-      emoji: '🎨',
+      stars: points >= 400 ? 3 : points >= 150 ? 2 : 1,
       title: 'رسمة حلوة!',
-      big: '',
-      unit: 'الصور بتتمسح لوحدها لما تقفل'
+      big: String(strokes),
+      unit: 'خط رسمتهم',
+      lines: [
+        { label: 'خطوط', value: String(strokes) },
+        { label: 'نقط', value: String(points) }
+      ]
     };
   }
 };
