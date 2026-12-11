@@ -134,3 +134,11 @@ button.ghost{border:2px solid rgba(255,255,255,.35);background:rgba(23,11,51,.55
   #levelBar button { padding: 7px 14px !important; font-size: 15px !important; }
   .menuFoot { padding-top: 4px; }
 }
+
+/* the purse: one coin balance for the whole hub */
+.purse{display:inline-flex;align-items:center;gap:8px;margin:10px auto 0;padding:8px 16px;border-radius:999px;
+  background:rgba(255,210,63,.14);border:1.5px solid rgba(255,210,63,.5)}
+.purse .coin{display:inline-flex}
+.purse b{font:900 20px var(--f, system-ui);color:#ffd23f}
+.purse .pl{font:700 12px var(--f, system-ui);color:rgba(255,248,236,.85)}
+.purseLine{margin:6px 0 0;font:800 15px var(--f, system-ui);color:#ffd23f}
