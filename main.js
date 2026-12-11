@@ -209,6 +209,7 @@ let poseLandmarker = null;
 
 /* ---------------- viewport ---------------- */
 function resize() {
+  if (typeof fitMenu === 'function') setTimeout(fitMenu, 0);
   S.dpr = Math.min(window.devicePixelRatio || 1, 2);
   S.w = window.innerWidth;
   S.h = window.innerHeight;
@@ -528,6 +529,28 @@ const api = {
 };
 
 /* ---------------- menu ---------------- */
+// Eleven cards do not always fit a short phone screen. Trim the card padding
+// until the last row sits fully on screen, so nothing is cut off at the bottom.
+function fitMenu() {
+  const grid = $('gameGrid');
+  if (!grid || !grid.children.length) return;
+  grid.querySelectorAll('.card').forEach((c) => {
+    c.style.paddingTop = '';
+    c.style.paddingBottom = '';
+  });
+  let guard = 0;
+  while (grid.getBoundingClientRect().bottom > window.innerHeight - 2 && guard++ < 14) {
+    grid.querySelectorAll('.card').forEach((c) => {
+      const cs = getComputedStyle(c);
+      const pt = parseFloat(cs.paddingTop) || 16;
+      const pb = parseFloat(cs.paddingBottom) || 18;
+      c.style.paddingTop = Math.max(3, pt - 2) + 'px';
+      c.style.paddingBottom = Math.max(3, pb - 2) + 'px';
+    });
+  }
+}
+
+
 function buildMenu() {
   const grid = $('gameGrid');
   grid.innerHTML = '';
@@ -554,6 +577,7 @@ function openMenu() {
   core.parts.length = 0;
   $('handHint').classList.remove('on');
   show('scr-menu');
+  fitMenu();
 }
 
 /* ---------------- game lifecycle ---------------- */
@@ -900,6 +924,7 @@ if (TEST) {
 /* ---------------- boot ---------------- */
 resize();
 buildMenu();
+fitMenu();
 buildLevelBar();
 buildLevelPill();
 requestAnimationFrame(loop);
