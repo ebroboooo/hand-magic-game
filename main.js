@@ -1,0 +1,696 @@
+import { FilesetResolver, HandLandmarker, PoseLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+import * as core from './core.js';
+import fruit from './games/fruit.js';
+import balloons from './games/balloons.js';
+import jump from './games/jump.js';
+import counting from './games/count.js';
+import mirror from './games/mirror.js';
+import letters from './games/letters.js';
+import star from './games/star.js';
+import draw from './games/draw.js';
+
+const VISION_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const GAMES = [fruit, balloons, jump, counting, mirror, letters, star, draw];
+
+// Introspection hooks for automated tests. Nothing in the shipped page sets
+// this flag, so the hooks are inert in normal use.
+const TEST = window.__HM_TEST__ === true;
+
+const $ = (id) => document.getElementById(id);
+const cam = $('cam');
+const canvas = $('stage');
+const ctx = canvas.getContext('2d');
+
+const S = {
+  phase: 'intro',       // intro | loading | menu | playing | ended | denied | error
+  camState: 'idle',     // idle | requesting | live | denied | unavailable
+  camError: '',
+  w: 0, h: 0, dpr: 1,
+  hands: [],
+  primary: null,
+  lastHandAt: 0,
+  pose: null,
+  poseErr: '',
+  handReady: false,
+  poseReady: false,
+  game: null,
+  score: 0,
+  timeLeft: 0,
+  duration: 60,
+  startAt: 0,
+  elapsed: 0,
+  hintText: 'ارفع إيدك قدام الكاميرا',
+  hintOn: false,
+  lastVideoTime: -1,
+  lastPoseTime: -1,
+  frames: 0,
+  handsFound: 0,
+  toolRects: [],
+  hiddenAt: 0,
+  lastFrameAt: 0,
+  virtual: { hand: null, pose: null }
+};
+
+let handLandmarker = null;
+let poseLandmarker = null;
+
+/* ---------------- viewport ---------------- */
+function resize() {
+  S.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  S.w = window.innerWidth;
+  S.h = window.innerHeight;
+  canvas.width = Math.round(S.w * S.dpr);
+  canvas.height = Math.round(S.h * S.dpr);
+  canvas.style.width = S.w + 'px';
+  canvas.style.height = S.h + 'px';
+  ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  core.setViewport(S.w, S.h, S.dpr);
+  if (S.game && S.game.layout) S.game.layout(api);
+  if (S.toolSpec) measureTools();
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 250));
+
+/* ---------------- screens ---------------- */
+function show(id) {
+  document.querySelectorAll('.screen').forEach((el) => el.classList.remove('on'));
+  if (id) $(id).classList.add('on');
+}
+function toast(msg, ms = 4200) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('on'), ms);
+}
+
+/* ---------------- camera ---------------- */
+async function startCamera() {
+  if (S.camState === 'live') return true;
+  S.camState = 'requesting';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    S.camState = 'unavailable';
+    S.camError = 'insecure';
+    return false;
+  }
+  const constraints = {
+    audio: false,
+    video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+  };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    cam.srcObject = stream;
+    cam.setAttribute('playsinline', '');
+    cam.muted = true;
+    await cam.play().catch(() => {});
+    await new Promise((res) => {
+      if (cam.readyState >= 2 && cam.videoWidth) return res();
+      cam.onloadedmetadata = () => res();
+      setTimeout(res, 2500);
+    });
+    core.setVideoSize(cam.videoWidth, cam.videoHeight);
+    S.camState = 'live';
+    return true;
+  } catch (err) {
+    S.camState = 'denied';
+    S.camError = (err && err.name) || 'Error';
+    return false;
+  }
+}
+
+/* ---------------- models ---------------- */
+async function loadHandModel() {
+  if (handLandmarker) return handLandmarker;
+  const vision = await FilesetResolver.forVisionTasks(VISION_WASM);
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: HAND_MODEL, delegate },
+    runningMode: 'VIDEO',
+    numHands: 2,
+    minHandDetectionConfidence: 0.5,
+    minHandTrackingConfidence: 0.5,
+    minHandPresenceConfidence: 0.5
+  });
+  try {
+    handLandmarker = await HandLandmarker.createFromOptions(vision, opts('GPU'));
+  } catch (e) {
+    handLandmarker = await HandLandmarker.createFromOptions(vision, opts('CPU'));
+  }
+  S.handReady = !!handLandmarker;
+  return handLandmarker;
+}
+
+async function loadPoseModel() {
+  if (poseLandmarker) return poseLandmarker;
+  const vision = await FilesetResolver.forVisionTasks(VISION_WASM);
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: POSE_MODEL, delegate },
+    runningMode: 'VIDEO',
+    numPoses: 1,
+    minPoseDetectionConfidence: 0.5,
+    minPosePresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+  try {
+    poseLandmarker = await PoseLandmarker.createFromOptions(vision, opts('GPU'));
+  } catch (e) {
+    poseLandmarker = await PoseLandmarker.createFromOptions(vision, opts('CPU'));
+  }
+  S.poseReady = !!poseLandmarker;
+  return poseLandmarker;
+}
+
+/* ---------------- detection ---------------- */
+const HAND_LINKS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]];
+
+function detectHands(now) {
+  if (!handLandmarker || cam.readyState < 2 || !cam.videoWidth) return;
+  if (cam.currentTime === S.lastVideoTime) return;
+  S.lastVideoTime = cam.currentTime;
+  let res = null;
+  try {
+    res = handLandmarker.detectForVideo(cam, now);
+  } catch (e) {
+    return;
+  }
+  S.frames++;
+  const raw = (res && res.landmarks) || [];
+  if (!raw.length) {
+    if (performance.now() - S.lastHandAt > 420) {
+      S.hands = [];
+      S.primary = null;
+    }
+    return;
+  }
+  S.handsFound++;
+  S.lastHandAt = performance.now();
+  S.hands = raw.map((lms) => {
+    const pts = lms.map((p) => core.mapPoint(p.x, p.y));
+    const tip = pts[8];
+    const thumb = pts[4];
+    const palm = pts[9];
+    return {
+      lms,
+      points: pts,
+      tip,
+      thumb,
+      palm,
+      wrist: pts[0],
+      pinch: Math.hypot(tip.x - thumb.x, tip.y - thumb.y),
+      x: tip.x,
+      y: tip.y,
+      visible: true
+    };
+  });
+  S.primary = S.hands[0];
+}
+
+function detectPose(now) {
+  if (!poseLandmarker || cam.readyState < 2 || !cam.videoWidth) return;
+  if (cam.currentTime === S.lastPoseTime) return;
+  S.lastPoseTime = cam.currentTime;
+  let res = null;
+  try {
+    res = poseLandmarker.detectForVideo(cam, now);
+  } catch (e) {
+    return;
+  }
+  const lms = res && res.landmarks && res.landmarks[0];
+  if (!lms) {
+    if (S.pose && performance.now() - S.pose.at > 600) S.pose = { ...S.pose, visible: false, action: 'stand', at: performance.now() };
+    return;
+  }
+  const shY = (lms[11].y + lms[12].y) / 2;
+  const hipY = (lms[23].y + lms[24].y) / 2;
+  const noseY = lms[0].y;
+  const torso = Math.max(0.06, hipY - shY);
+
+  if (!S.poseBase) S.poseBase = { sh: shY, nose: noseY };
+  const jumpAmt = (S.poseBase.sh - shY) / torso;
+  const duckAmt = (noseY - S.poseBase.nose) / torso;
+  // adapt the resting baseline only while the child is close to it, so a
+  // jump or a duck does not become the new "standing"
+  if (Math.abs(jumpAmt) < 0.14 && Math.abs(duckAmt) < 0.14) {
+    S.poseBase.sh = core.lerp(S.poseBase.sh, shY, 0.06);
+    S.poseBase.nose = core.lerp(S.poseBase.nose, noseY, 0.06);
+  }
+
+  let action = 'stand';
+  if (jumpAmt > 0.34) action = 'jump';
+  else if (duckAmt > 0.3) action = 'duck';
+
+  const prev = S.pose ? S.pose.action : 'stand';
+  const nowMs = performance.now();
+  const lastJumpAt = action === 'jump' && prev !== 'jump' ? nowMs : (S.pose ? S.pose.lastJumpAt : 0);
+  const lastDuckAt = action === 'duck' && prev !== 'duck' ? nowMs : (S.pose ? S.pose.lastDuckAt : 0);
+
+  S.pose = {
+    visible: true,
+    action,
+    jumpAmt,
+    duckAmt,
+    lastJumpAt,
+    lastDuckAt,
+    at: nowMs,
+    nose: core.mapPoint(lms[0].x, lms[0].y),
+    shoulder: core.mapPoint((lms[11].x + lms[12].x) / 2, shY),
+    hip: core.mapPoint((lms[23].x + lms[24].x) / 2, hipY),
+    points: lms.map((p) => core.mapPoint(p.x, p.y))
+  };
+}
+
+/* ---------------- HUD ---------------- */
+function hudOn(on) {
+  $('hud').classList.toggle('on', on);
+  if (!on) {
+    $('handHint').classList.remove('on');
+    S.hintOn = false;
+  }
+}
+function setScore(n) {
+  S.score = n;
+  $('score').textContent = String(n);
+}
+function setTimeUI() {
+  if (S.duration <= 0) {
+    $('timeBox').style.display = 'none';
+    $('barWrap').style.display = 'none';
+    return;
+  }
+  $('timeBox').style.display = '';
+  $('barWrap').style.display = '';
+  $('secs').textContent = String(Math.ceil(S.timeLeft));
+  $('bar').style.width = Math.max(0, (S.timeLeft / S.duration) * 100) + '%';
+  $('timeBox').classList.toggle('warn', S.timeLeft <= 10);
+}
+
+function renderTools(spec) {
+  const wrap = $('tools');
+  wrap.innerHTML = '';
+  S.toolRects = [];
+  S.toolSpec = spec;
+  if (!spec || !spec.length) return;
+  spec.forEach((t) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tool' + (t.active ? ' on' : '');
+    b.setAttribute('aria-label', t.label || '');
+    if (t.color) {
+      const sw = document.createElement('span');
+      sw.className = 'sw';
+      sw.style.background = t.color;
+      b.appendChild(sw);
+    } else {
+      b.textContent = t.emoji || '•';
+    }
+    b.addEventListener('click', () => { if (t.onTap) t.onTap(); });
+    wrap.appendChild(b);
+  });
+  measureTools();
+}
+
+// hit boxes for dwell-to-select, kept in sync with what is on screen
+function measureTools() {
+  const wrap = $('tools');
+  const spec = S.toolSpec || [];
+  S.toolRects = Array.from(wrap.children).map((el, i) => {
+    const r = el.getBoundingClientRect();
+    return { id: spec[i] ? spec[i].id : '', x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2, spec: spec[i] };
+  });
+}
+
+function toolAt(x, y) {
+  for (const t of S.toolRects) {
+    if (Math.hypot(x - t.x, y - t.y) <= t.r + 6) return t;
+  }
+  return null;
+}
+function tapTool(id) {
+  const t = (S.toolSpec || []).find((s) => s.id === id);
+  if (t && t.onTap) t.onTap();
+}
+
+/* ---------------- api handed to games ---------------- */
+const api = {
+  get w() { return S.w; },
+  get h() { return S.h; },
+  ctx,
+  video: cam,
+  get hands() { return S.hands; },
+  get hand() { return S.primary; },
+  get pose() { return S.pose; },
+  get score() { return S.score; },
+  get timeLeft() { return S.timeLeft; },
+  get duration() { return S.duration; },
+  get elapsed() { return S.elapsed; },
+  get now() { return performance.now(); },
+  add(n) { setScore(S.score + n); },
+  setScore,
+  burst: core.burst,
+  sparkle: core.sparkle,
+  emoji: core.drawEmoji,
+  cursor: core.drawCursor,
+  ring: core.drawRing,
+  pop: core.pop,
+  boop: core.boop,
+  success: core.success,
+  fail: core.fail,
+  whoosh: core.whoosh,
+  tone: core.tone,
+  hexA: core.hexA,
+  roundRect: core.roundRect,
+  clamp: core.clamp,
+  rand: core.rand,
+  pick: core.pick,
+  lerp: core.lerp,
+  setTools: (spec) => renderTools(spec),
+  get toolSpec() { return S.toolSpec; },
+  get toolRects() { return S.toolRects; },
+  toolAt,
+  tapTool,
+  hint(text) {
+    if (text) { S.hintText = text; $('hintText').textContent = text; }
+    else S.hintText = '';
+  },
+  toast,
+  end: () => endGame(),
+  again: () => startGame(S.game),
+  menu: () => openMenu()
+};
+
+/* ---------------- menu ---------------- */
+function buildMenu() {
+  const grid = $('gameGrid');
+  grid.innerHTML = '';
+  GAMES.forEach((g) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'card';
+    b.dataset.game = g.id;
+    b.style.setProperty('--c', g.color || '#ffd23f');
+    b.innerHTML = `<span class="e" aria-hidden="true">${g.emoji}</span><span class="t">${g.name}</span><span class="b"><span class="spin"></span></span>`;
+    b.addEventListener('click', () => startGame(g));
+    grid.appendChild(b);
+  });
+}
+
+function openMenu() {
+  if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
+  S.game = null;
+  S.phase = 'menu';
+  hudOn(false);
+  api.setTools(null);
+  cam.style.filter = '';
+  core.parts.length = 0;
+  $('handHint').classList.remove('on');
+  show('scr-menu');
+}
+
+/* ---------------- game lifecycle ---------------- */
+async function startGame(game) {
+  if (!game || S.phase === 'loading') return;
+  core.initAudio();
+  core.resumeAudio();
+  const needPose = game.needs === 'pose';
+  const needLoad = (!S.handReady) || (needPose && !S.poseReady);
+  if (needLoad) {
+    $('loadingText').textContent = needPose && S.handReady ? 'بنجهّز حركة الجسم…' : 'ثانية واحدة ونجهز الكاميرا';
+    S.phase = 'loading';
+    show('scr-loading');
+  }
+
+  if (S.camState !== 'live') {
+    const ok = await startCamera();
+    if (!ok) { showDenied(); return; }
+  }
+  try {
+    if (!S.handReady) await loadHandModel();
+    if (needPose && !S.poseReady) await loadPoseModel();
+  } catch (e) {
+    S.poseErr = String(e && e.message || e);
+    showError(needPose && !S.handReady ? null : 'الملف محتاج إنترنت عشان يجهّز اللعبة. اتأكد من الاتصال وجرّب تاني.');
+    return;
+  }
+
+  if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
+  S.game = game;
+  S.poseBase = null;
+  S.pose = null;
+  S.score = 0;
+  S.duration = game.duration ?? 60;
+  S.timeLeft = S.duration;
+  S.startAt = performance.now();
+  S.elapsed = 0;
+  S.lastFrameAt = performance.now();
+  core.parts.length = 0;
+  cam.style.filter = '';
+  api.hint(game.hint || 'ارفع إيدك قدام الكاميرا');
+
+  setScore(0);
+  setTimeUI();
+  $('scoreBox').style.display = game.scored === false ? 'none' : '';
+
+  try {
+    game.init(api);
+  } catch (e) {
+    showError('حصلت مشكلة في اللعبة. جرّب تفتحها تاني.');
+    return;
+  }
+  S.phase = 'playing';
+  show(null);
+  hudOn(true);
+  // after the HUD is on screen, so the tool hit boxes measure for real
+  api.setTools(game.tools ? game.tools(api) : null);
+}
+
+function defaultResult(score) {
+  const stars = score >= 30 ? 3 : score >= 15 ? 2 : 1;
+  return {
+    stars,
+    title: stars === 3 ? 'رائع جداً!' : stars === 2 ? 'حلو أوي!' : 'لعب حلو!',
+    big: String(score),
+    unit: 'نقطة'
+  };
+}
+
+function endGame() {
+  if (S.phase !== 'playing') return;
+  S.phase = 'ended';
+  hudOn(false);
+  api.setTools(null);
+  cam.style.filter = '';
+  const g = S.game;
+  let res;
+  try {
+    res = (g && g.result) ? g.result(S.score, api) : defaultResult(S.score);
+  } catch (e) {
+    res = defaultResult(S.score);
+  }
+  $('endStars').textContent = res.stars ? '⭐'.repeat(res.stars) : '';
+  $('endTitle').textContent = res.title || 'خلصنا!';
+  $('endScore').textContent = res.big != null ? String(res.big) : String(S.score);
+  $('endScore').style.display = res.big === '' ? 'none' : '';
+  $('endUnit').textContent = res.unit || '';
+  if (res.emoji) $('endStars').textContent = res.emoji;
+  show('scr-end');
+}
+
+function showDenied() {
+  S.phase = 'denied';
+  hudOn(false);
+  const lead = $('deniedText');
+  if (S.camError === 'NotFoundError') lead.innerHTML = 'مفيش كاميرا متاحة على الجهاز ده.';
+  else if (S.camError === 'NotReadableError') lead.innerHTML = 'الكاميرا مشغولة في تطبيق تاني. اقفله وجرّب تاني.';
+  else if (S.camError === 'insecure') lead.innerHTML = 'اللينك لازم يكون HTTPS. افتح اللينك من جديد.';
+  else lead.innerHTML = 'الألعاب بتشتغل بحركة جسمك، فمحتاجة تشوف الكاميرا.<br>دوس على علامة الكاميرا اللي في شريط المتصفح فوق، واختار <b>«سماح»</b>، وبعدين دوس «حاول تاني».';
+  show('scr-denied');
+}
+
+function showError(msg) {
+  S.phase = 'error';
+  hudOn(false);
+  if (msg) $('errText').textContent = msg;
+  show('scr-error');
+}
+
+async function begin() {
+  if (S.phase === 'loading') return;
+  core.initAudio();
+  core.resumeAudio();
+  S.phase = 'loading';
+  $('loadingText').textContent = 'ثانية واحدة ونجهز الكاميرا';
+  show('scr-loading');
+  let modelErr = null;
+  const [camOk] = await Promise.all([
+    startCamera(),
+    loadHandModel().catch((e) => { modelErr = e; })
+  ]);
+  if (!camOk) { showDenied(); return; }
+  if (modelErr || !S.handReady) { showError('الملف محتاج إنترنت عشان يجهّز اللعبة. اتأكد من الاتصال وجرّب تاني.'); return; }
+  openMenu();
+}
+
+/* ---------------- main loop ---------------- */
+function loop(ts) {
+  requestAnimationFrame(loop);
+  const dt = Math.max(0, Math.min((ts - (S.lastFrameAt || ts)) / 1000, 0.05));
+  S.lastFrameAt = ts;
+
+  if (S.phase === 'playing' && S.game) {
+    const now = performance.now();
+    if (TEST && S.virtual.hand) {
+      S.primary = {
+        x: S.virtual.hand.x, y: S.virtual.hand.y, visible: true,
+        tip: { x: S.virtual.hand.x, y: S.virtual.hand.y },
+        palm: { x: S.virtual.hand.x, y: S.virtual.hand.y },
+        points: [], pinch: 40
+      };
+      S.hands = [S.primary];
+      S.lastHandAt = now;
+    } else if (S.game.needs !== 'pose') {
+      // only run the model this game actually uses: pose games skip hand
+      // tracking entirely, which keeps the frame rate up on a phone
+      detectHands(now);
+    }
+    if (S.game.needs === 'pose') {
+      if (TEST && S.virtual.pose) {
+        const a = S.virtual.pose.action;
+        const prev = S.pose ? S.pose.action : 'stand';
+        S.pose = {
+          visible: true,
+          action: a,
+          jumpAmt: a === 'jump' ? 0.6 : 0,
+          duckAmt: a === 'duck' ? 0.6 : 0,
+          lastJumpAt: a === 'jump' && prev !== 'jump' ? now : (S.pose ? S.pose.lastJumpAt : 0),
+          lastDuckAt: a === 'duck' && prev !== 'duck' ? now : (S.pose ? S.pose.lastDuckAt : 0),
+          at: now,
+          nose: { x: S.w / 2, y: S.h * 0.3 },
+          shoulder: { x: S.w / 2, y: S.h * 0.45 },
+          hip: { x: S.w / 2, y: S.h * 0.62 },
+          points: []
+        };
+      } else {
+        detectPose(now);
+      }
+    }
+
+    S.elapsed = (now - S.startAt) / 1000;
+    S.fps = Math.round((1 / Math.max(dt, 0.001)));
+    if (S.duration > 0) {
+      S.timeLeft = Math.max(0, S.duration - S.elapsed);
+      setTimeUI();
+    }
+
+    ctx.clearRect(0, 0, S.w, S.h);
+    try {
+      S.game.update(dt, api);
+      S.game.draw(ctx, api);
+    } catch (e) {
+      if (TEST) console.error(e);
+    }
+    core.updateParts(dt);
+    core.drawParts(ctx);
+
+    const missing = S.game.needs === 'pose'
+      ? !(S.pose && S.pose.visible)
+      : !S.primary;
+    const showHint = missing && now - S.startAt > 2200;
+    if (showHint !== S.hintOn) {
+      S.hintOn = showHint;
+      $('handHint').classList.toggle('on', showHint);
+      if (showHint && S.hintText) $('hintText').textContent = S.hintText;
+    }
+
+    if (S.duration > 0 && S.timeLeft <= 0) endGame();
+  } else if (S.phase === 'menu' || S.phase === 'ended') {
+    core.updateParts(dt);
+  } else {
+    core.updateParts(dt);
+  }
+}
+
+/* ---------------- fullscreen ---------------- */
+async function goFullscreen() {
+  const el = document.documentElement;
+  const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+  if (fn) {
+    try { await fn.call(el); return; } catch (e) { /* fall through */ }
+  }
+  toast('على الآيفون: من سفاري دوس زر المشاركة ⬆️ واختار «ملء الشاشة»، أو اعرض الشاشة على التلفزيون بـ AirPlay.', 7000);
+}
+
+/* ---------------- wiring ---------------- */
+$('btnStart').addEventListener('click', begin);
+$('btnAgain').addEventListener('click', () => startGame(S.game));
+$('btnMenu').addEventListener('click', openMenu);
+$('btnRetryCam').addEventListener('click', () => { S.camState = 'idle'; begin(); });
+$('btnRetryLoad').addEventListener('click', () => { S.handReady = false; handLandmarker = null; S.camState = S.camState === 'live' ? 'live' : 'idle'; begin(); });
+$('fsBtn').addEventListener('click', goFullscreen);
+$('homeBtn').addEventListener('click', openMenu);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    S.hiddenAt = performance.now();
+  } else if (S.hiddenAt && S.phase === 'playing') {
+    // do not lose the round to a phone call or an app switch
+    S.startAt += performance.now() - S.hiddenAt;
+    S.hiddenAt = 0;
+  }
+});
+
+/* ---------------- test hooks ---------------- */
+if (TEST) {
+  window.__hm = {
+    snapshot() {
+      return {
+        phase: S.phase,
+        score: S.score,
+        timeLeft: Math.round(S.timeLeft * 10) / 10,
+        duration: S.duration,
+        game: S.game ? S.game.id : null,
+        handReady: S.handReady,
+        poseReady: S.poseReady,
+        camState: S.camState,
+        camError: S.camError,
+        video: { w: cam.videoWidth, h: cam.videoHeight, ready: cam.readyState, t: cam.currentTime },
+        detectionFrames: S.frames,
+        fps: S.fps,
+        handsFound: S.handsFound,
+        hand: S.primary ? { x: Math.round(S.primary.x), y: Math.round(S.primary.y) } : null,
+        pose: S.pose ? { visible: S.pose.visible, action: S.pose.action } : null,
+        viewport: { w: S.w, h: S.h, dpr: S.dpr },
+        dir: document.documentElement.getAttribute('dir'),
+        lang: document.documentElement.lang,
+        visibleScreen: (document.querySelector('.screen.on') || {}).id || null,
+        hint: $('handHint').classList.contains('on') ? $('hintText').textContent : null,
+        tools: S.toolRects.map((t) => ({ id: t.id, x: Math.round(t.x), y: Math.round(t.y), r: Math.round(t.r) })),
+        toolAtHand: S.primary ? ((toolAt(S.primary.x, S.primary.y) || {}).id || null) : null,
+        games: GAMES.map((g) => ({ id: g.id, name: g.name, emoji: g.emoji, needs: g.needs, duration: g.duration }))
+      };
+    },
+    start(id) {
+      const g = GAMES.find((x) => x.id === id);
+      if (g) return startGame(g);
+      return null;
+    },
+    menu: () => openMenu(),
+    setHand(x, y) { S.virtual.hand = { x, y }; },
+    clearHand() { S.virtual.hand = null; },
+    setPose(action) { S.virtual.pose = action ? { action } : null; },
+    endNow: () => endGame(),
+    again: () => startGame(S.game),
+    tapTool: (id) => tapTool(id),
+    debugState: () => (S.game && S.game.debug ? S.game.debug(api) : null),
+    timeLeft(sec) { S.startAt = performance.now() - (S.duration - sec) * 1000; },
+    begin: () => begin()
+  };
+}
+
+/* ---------------- boot ---------------- */
+resize();
+buildMenu();
+requestAnimationFrame(loop);
