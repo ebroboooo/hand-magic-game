@@ -30,6 +30,22 @@ const INSTRUCTIONS = {
 };
 const INSTRUCTION_MS = 5600;
 
+// Inline SVG icons for the menu cards. Emoji depend on the device's font and
+// render as empty boxes on phones and browsers without the right glyphs, so
+// every card draws its own icon instead.
+const ICON_STYLE = 'width:1em;height:1em;display:block';
+const ICONS = {
+  fruit: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M24 15c-6-4-14-1-14 9 0 8 6 14 10 14 2 0 3-1 4-1s2 1 4 1c4 0 10-6 10-14 0-10-8-13-14-9z" fill="#ff4d4d"/><path d="M24 15c0-5 3-8 7-9" stroke="#7bd66b" stroke-width="3" fill="none" stroke-linecap="round"/><ellipse cx="18" cy="21" rx="3" ry="4.5" fill="#fff" opacity=".35"/></svg>',
+  balloons: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><ellipse cx="24" cy="18" rx="11" ry="13" fill="#ff4d8d"/><path d="M24 31l-3.5 4h7z" fill="#ff4d8d"/><path d="M24 35c5 3-5 5 0 9" stroke="#fff8ec" stroke-width="2" fill="none" stroke-linecap="round"/><ellipse cx="20" cy="13" rx="3" ry="4" fill="#fff" opacity=".5"/></svg>',
+  jump: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M13 29l4-10 10-4 9 6-2 12-13 4z" fill="#ff9f45"/><path d="M17 21l9 5 5-6" stroke="#a8531a" stroke-width="2.4" fill="none" stroke-linejoin="round" opacity=".55"/><path d="M24 5v8M15 9l4 6M33 9l-4 6" stroke="#ffd23f" stroke-width="3.2" stroke-linecap="round"/></svg>',
+  count: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><rect x="7" y="7" width="34" height="34" rx="9" fill="#39b6ff"/><circle cx="18" cy="18" r="3.6" fill="#fff"/><circle cx="30" cy="18" r="3.6" fill="#fff"/><circle cx="24" cy="24" r="3.6" fill="#fff"/><circle cx="18" cy="30" r="3.6" fill="#fff"/><circle cx="30" cy="30" r="3.6" fill="#fff"/></svg>',
+  mirror: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><ellipse cx="24" cy="19" rx="12" ry="14" fill="#c084fc"/><ellipse cx="24" cy="19" rx="8" ry="10" fill="#ede9fe" opacity=".8"/><path d="M24 33v10" stroke="#8b5cf6" stroke-width="5.5" stroke-linecap="round"/></svg>',
+  letters: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M33 7l8 8-21 21-10 3 3-10z" fill="#39e0b0"/><path d="M33 7l8 8-4.5 4.5-8-8z" fill="#fff8ec"/><path d="M10 39l3-10 7 7z" fill="#ffd23f"/></svg>',
+  star: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M24 5l6 12.2 13.4 1.9-9.7 9.5 2.3 13.4L24 35.7 12 42l2.3-13.4-9.7-9.5L18 17.2z" fill="#ffd23f"/><path d="M24 12l3.4 7 7.6 1-5.5 5.4 1.3 7.6L24 29.5" fill="#fff" opacity=".3"/></svg>',
+  draw: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M29 7l12 12-16 16-12-12z" fill="#ff4d8d"/><path d="M13 23l12 12-4 6-10-3-3-10z" fill="#ffd23f"/><circle cx="10" cy="38" r="3.4" fill="#39e0b0"/></svg>'
+};
+
+
 // One table of numbers per level. Every game reads its own slice through
 // api.diff, so a level change reaches all of them and stays in one place.
 // Multipliers are relative to the medium values the games already use.
@@ -496,7 +512,7 @@ function buildMenu() {
     b.className = 'card';
     b.dataset.game = g.id;
     b.style.setProperty('--c', g.color || '#ffd23f');
-    b.innerHTML = `<span class="e" aria-hidden="true">${g.emoji}</span><span class="t">${g.name}</span><span class="b"><span class="spin"></span></span>`;
+    b.innerHTML = `<span class="e" aria-hidden="true">${ICONS[g.id] || g.emoji}</span><span class="t">${g.name}</span><span class="b"><span class="spin"></span></span>`;
     b.addEventListener('click', () => startGame(g));
     grid.appendChild(b);
   });
