@@ -189,6 +189,7 @@ const S = {
   game: null,
   score: 0,
   timeLeft: 0,
+  clockHold: 0,
   duration: 60,
   startAt: 0,
   elapsed: 0,
@@ -411,7 +412,7 @@ function poseFromLandmarks(lms, p) {
     nose: core.mapPoint(lms[0].x, lms[0].y),
     shoulder: core.mapPoint((lms[11].x + lms[12].x) / 2, (lms[11].y + lms[12].y) / 2),
     hip: core.mapPoint((lms[23].x + lms[24].x) / 2, (lms[23].y + lms[24].y) / 2),
-    points: lms.map((q) => core.mapPoint(q.x, q.y))
+    points: lms.map((q) => ({ ...core.mapPoint(q.x, q.y), visibility: typeof q.visibility === 'number' ? q.visibility : 1 }))
   };
 }
 
@@ -557,6 +558,9 @@ const api = {
     if (text) { S.hintText = text; $('hintText').textContent = text; }
     else S.hintText = '';
   },
+  // hold the round clock: a game calls this while the player lines himself up
+  holdClock(on) { S.clockHold = on ? performance.now() : 0; },
+  recalibrate() { if (S.game && S.game.recalibrate) S.game.recalibrate(api); },
   toast,
   end: () => endGame(),
   again: () => startGame(S.game),
@@ -604,6 +608,9 @@ function buildMenu() {
 function openMenu() {
   if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
   S.game = null;
+  S.clockHold = 0;
+  const rb0 = $('recalBtn');
+  if (rb0) rb0.classList.remove('avail');
   ctx.clearRect(0, 0, S.w, S.h);
   S.phase = 'menu';
   hudOn(false);
@@ -667,6 +674,9 @@ async function startGame(game) {
     return;
   }
   S.phase = 'playing';
+  S.clockHold = 0;
+  const rb = $('recalBtn');
+  if (rb) rb.classList.toggle('avail', !!(game && game.hasCalib));
   show(null);
   hudOn(true);
   // after the HUD is on screen, so the tool hit boxes measure for real
@@ -686,6 +696,7 @@ function defaultResult(score) {
 function endGame() {
   if (S.phase !== 'playing') return;
   S.phase = 'ended';
+  S.clockHold = 0;
   hudOn(false);
   api.setTools(null);
   cam.style.filter = '';
@@ -837,7 +848,8 @@ function loop(ts) {
       }
     }
 
-    S.elapsed = (now - S.startAt) / 1000;
+    if (S.clockHold) S.startAt = now - S.elapsed * 1000;
+    else S.elapsed = (now - S.startAt) / 1000;
     S.fps = Math.round((1 / Math.max(dt, 0.001)));
     if (S.duration > 0) {
       S.timeLeft = Math.max(0, S.duration - S.elapsed);
@@ -895,6 +907,7 @@ $('btnRetryLoad').addEventListener('click', () => { S.handReady = false; handLan
 $('fsBtn').addEventListener('click', goFullscreen);
 $('homeBtn').addEventListener('click', openMenu);
 $('camBtn').addEventListener('click', () => switchCamera());
+$('recalBtn').addEventListener('click', () => { if (S.game && S.game.recalibrate) S.game.recalibrate(api); });
 $('camBtn').style.insetInlineStart = '76px';
 applyCamMode();
 
