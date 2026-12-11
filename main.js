@@ -536,7 +536,8 @@ function tapTool(id) {
 // about the same everywhere and the single purse means something
 const COIN_SCALE = {
   fruit: 1.6, balloons: 1.6, jump: 1.6, star: 1.5,
-  letters: 4, count: 2.5, dance: 0.25, dog: 1, duel: 1
+  letters: 4, count: 2.5, dance: 0.25, dog: 1, duel: 1,
+  draw: 0.05, mirror: 1
 };
 
 /* ---------------- the purse ----------------
