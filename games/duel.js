@@ -804,11 +804,18 @@ export default {
     const a = g.scores[0];
     const b = g.scores[1];
     const win = a === b ? -1 : (a > b ? 0 : 1);
+    const best = Math.max(a, b);
+    const stars = best >= 14 ? 3 : best >= 8 ? 2 : 1;
     return {
-      stars: 3,
+      stars,
+      coins: Math.round(best * 1.5),
       title: win < 0 ? 'تعادل!' : NAMES[win] + ' كسب!',
       big: a + ' - ' + b,
-      unit: 'النتيجة'
+      unit: 'النتيجة',
+      lines: [
+        { label: 'كوين', value: String(Math.round(best * 1.5)) },
+        { label: 'أحسن نتيجة', value: String(best) }
+      ]
     };
   }
 };
