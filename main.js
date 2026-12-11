@@ -605,6 +605,7 @@ function bodySave(b) {
 }
 
 function calibStart() {
+  calib.beganAt = performance.now();   // not reset by a retry, only by a new measurement
   calib.on = true;
   calib.ok = false;
   calib.startedAt = 0;
@@ -666,8 +667,23 @@ function calibFinish(now) {
   return true;
 }
 
+const CALIB_GIVEUP_MS = 8000;   // never let a measurement freeze the round
+
 function calibTick(now, ctx, dt) {
   if (!calib.startedAt) calib.startedAt = now;
+  // If the camera never gets a usable read, the round must still start and the
+  // clock must still run: give up on the measurement and play on the last saved
+  // one (the games fall back to their own defaults when there is none).
+  if (!calib.ok && calib.beganAt && now - calib.beganAt > CALIB_GIVEUP_MS) {
+    calib.on = false;
+    S.calibOn = false;
+    S.body = calib.saved || bodyLoad() || null;
+    S.clockHold = 0;
+    S.startAt = performance.now();
+    calib.gaveUp = true;
+    try { api.toast && api.toast('مش شايف جسمك كويس، يلا نلعب'); } catch (e) {}
+    return;
+  }
   if (!calib.ok) {
     calibSample(now);
     const p = clamp((now - calib.startedAt) / CALIB_MS, 0, 1);
