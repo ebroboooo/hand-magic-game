@@ -21,13 +21,18 @@ const g = {
   history: []
 };
 
+function knobs(api) {
+  return (api.diff && api.diff.jump) || { approach: APPROACH, gap: GAP, speed: 1 };
+}
+
 function makeObject(api) {
   const type = Math.random() < 0.55 ? 'rock' : 'bird';
   const progress = Math.min(1, (api.elapsed || 0) / 45);
+  const k = knobs(api);
   return {
     type,
     t: 0,
-    speed: 1 + progress * 0.7,     // up to 1.7x faster by the end of a round
+    speed: (1 + progress * 0.7) * (k.speed || 1),
     sway: rand(0, TAU),
     dodged: false,
     resolved: false,
@@ -123,7 +128,7 @@ export default {
     g.history = [];
   },
 
-  debug() {
+  debug(api) {
     return {
       obj: g.obj ? {
         type: g.obj.type,
@@ -138,7 +143,8 @@ export default {
       missed: g.missed,
       action: g.lastAction,
       framing: g.framing,
-      seenFrames: g.seen
+      seenFrames: g.seen,
+      knobs: knobs(api)
     };
   },
 
@@ -170,7 +176,7 @@ export default {
     }
 
     const o = g.obj;
-    o.t += (dt / APPROACH) * o.speed;
+    o.t += (dt / (knobs(api).approach || APPROACH)) * o.speed;
     const p = place(o, api);
     o.x = p.x;
     o.y = p.y;
@@ -204,7 +210,7 @@ export default {
     if (o.t >= 1 + EXIT) {
       const progress = Math.min(1, (api.elapsed || 0) / 45);
       g.obj = null;
-      g.nextAt = api.now + (GAP - 0.15 * progress) * 1000;
+      g.nextAt = api.now + (knobs(api).gap || GAP) * 1000 * (1 - 0.3 * progress);
     }
   },
 
