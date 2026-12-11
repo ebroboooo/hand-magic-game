@@ -304,9 +304,9 @@ export default {
     const f = g.framing;
     const badgeY = Math.max(106, h * 0.125);
     if (api.elapsed > 5.8) {
-      if (f === 'good') badge(ctx, api, 'أشوفك ✅', '#39e0b0', badgeY);
-      else if (f === 'close' || f === 'partial') badge(ctx, api, 'ابعد شوية لورا 👣', '#ffd23f', badgeY);
-      else badge(ctx, api, 'قف قدام الكاميرا 🧍', '#ff9f45', badgeY);
+      if (f === 'good') badge(ctx, api, 'أشوفك', '#39e0b0', badgeY);
+      else if (f === 'close' || f === 'partial') badge(ctx, api, 'ابعد شوية لورا', '#ffd23f', badgeY);
+      else badge(ctx, api, 'قف قدام الكاميرا', '#ff9f45', badgeY);
     }
 
     const act = g.lastAction;
@@ -315,7 +315,7 @@ export default {
     ctx.fillStyle = 'rgba(23,11,51,.7)';
     api.roundRect(ctx, bx - 92, by - 30, 184, 60, 30);
     ctx.fill();
-    const label = act === 'jump' ? '⬆️ نطيت' : act === 'duck' ? '⬇️ اتخبيت' : '🧍 واقف';
+    const label = act === 'jump' ? 'نطيت' : act === 'duck' ? 'اتخبيت' : 'واقف';
     ctx.fillStyle = act === 'jump' ? '#39e0b0' : act === 'duck' ? '#39b6ff' : '#fff';
     ctx.font = '800 24px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
     ctx.textAlign = 'center';
