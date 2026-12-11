@@ -1,5 +1,6 @@
 import { FilesetResolver, HandLandmarker, PoseLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
 import * as core from './core.js';
+import { createPoseTracker } from './pose.js';
 import fruit from './games/fruit.js';
 import balloons from './games/balloons.js';
 import jump from './games/jump.js';
@@ -14,6 +15,20 @@ const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmar
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 const GAMES = [fruit, balloons, jump, counting, mirror, letters, star, draw];
+
+// One plain instruction line per game, shown for the first seconds of a round
+// so a child or a parent knows what to do without guessing.
+const INSTRUCTIONS = {
+  fruit: 'حرّك صبعك على الفواكه عشان تفرقعها',
+  balloons: 'حرّك صبعك على البالونات عشان تفرقعها',
+  jump: 'ابعد خطوة لورا وخلي جسمك كله في الشاشة. انط لما الحجر ييجي، واتخبى لما الطير ييجي',
+  count: 'عدّ الحاجات اللي في الشاشة، وحرّك صبعك للرقم الصح',
+  mirror: 'حرّك إيدك والعب بالقبعات والألوان والنجوم',
+  letters: 'امشي بصبعك على النقطة اللي بتنور لحد ما تكمّل الحرف',
+  star: 'لحق النجمة بإيدك وامسكها',
+  draw: 'ارسم بصبعك في الهوا، واختار الأداة من الشريط اللي تحت'
+};
+const INSTRUCTION_MS = 5600;
 
 // Introspection hooks for automated tests. Nothing in the shipped page sets
 // this flag, so the hooks are inert in normal use.
@@ -149,9 +164,10 @@ async function loadPoseModel() {
     baseOptions: { modelAssetPath: POSE_MODEL, delegate },
     runningMode: 'VIDEO',
     numPoses: 1,
-    minPoseDetectionConfidence: 0.5,
-    minPosePresenceConfidence: 0.5,
-    minTrackingConfidence: 0.5
+    outputSegmentationMasks: false,
+    minPoseDetectionConfidence: 0.45,
+    minPosePresenceConfidence: 0.45,
+    minTrackingConfidence: 0.45
   });
   try {
     poseLandmarker = await PoseLandmarker.createFromOptions(vision, opts('GPU'));
@@ -209,6 +225,8 @@ function detectHands(now) {
   S.primary = S.hands[0];
 }
 
+const poseTracker = createPoseTracker();
+
 function detectPose(now) {
   if (!poseLandmarker || cam.readyState < 2 || !cam.videoWidth) return;
   if (cam.currentTime === S.lastPoseTime) return;
@@ -221,45 +239,27 @@ function detectPose(now) {
   }
   const lms = res && res.landmarks && res.landmarks[0];
   if (!lms) {
-    if (S.pose && performance.now() - S.pose.at > 600) S.pose = { ...S.pose, visible: false, action: 'stand', at: performance.now() };
+    if (S.pose && performance.now() - S.pose.at > 600) {
+      S.pose = { ...S.pose, visible: false, action: 'stand', framing: 'none', at: performance.now() };
+    }
     return;
   }
-  const shY = (lms[11].y + lms[12].y) / 2;
-  const hipY = (lms[23].y + lms[24].y) / 2;
-  const noseY = lms[0].y;
-  const torso = Math.max(0.06, hipY - shY);
-
-  if (!S.poseBase) S.poseBase = { sh: shY, nose: noseY };
-  const jumpAmt = (S.poseBase.sh - shY) / torso;
-  const duckAmt = (noseY - S.poseBase.nose) / torso;
-  // adapt the resting baseline only while the child is close to it, so a
-  // jump or a duck does not become the new "standing"
-  if (Math.abs(jumpAmt) < 0.14 && Math.abs(duckAmt) < 0.14) {
-    S.poseBase.sh = core.lerp(S.poseBase.sh, shY, 0.06);
-    S.poseBase.nose = core.lerp(S.poseBase.nose, noseY, 0.06);
-  }
-
-  let action = 'stand';
-  if (jumpAmt > 0.34) action = 'jump';
-  else if (duckAmt > 0.3) action = 'duck';
-
-  const prev = S.pose ? S.pose.action : 'stand';
-  const nowMs = performance.now();
-  const lastJumpAt = action === 'jump' && prev !== 'jump' ? nowMs : (S.pose ? S.pose.lastJumpAt : 0);
-  const lastDuckAt = action === 'duck' && prev !== 'duck' ? nowMs : (S.pose ? S.pose.lastDuckAt : 0);
-
+  const p = poseTracker.step(lms, performance.now());
+  if (!p) return;
   S.pose = {
     visible: true,
-    action,
-    jumpAmt,
-    duckAmt,
-    lastJumpAt,
-    lastDuckAt,
-    at: nowMs,
+    action: p.action,
+    jumpAmt: p.jumpAmt,
+    duckAmt: p.duckAmt,
+    framing: p.framing,
+    confidence: p.confidence,
+    lastJumpAt: p.lastJumpAt,
+    lastDuckAt: p.lastDuckAt,
+    at: p.at,
     nose: core.mapPoint(lms[0].x, lms[0].y),
-    shoulder: core.mapPoint((lms[11].x + lms[12].x) / 2, shY),
-    hip: core.mapPoint((lms[23].x + lms[24].x) / 2, hipY),
-    points: lms.map((p) => core.mapPoint(p.x, p.y))
+    shoulder: core.mapPoint((lms[11].x + lms[12].x) / 2, (lms[11].y + lms[12].y) / 2),
+    hip: core.mapPoint((lms[23].x + lms[24].x) / 2, (lms[23].y + lms[24].y) / 2),
+    points: lms.map((q) => core.mapPoint(q.x, q.y))
   };
 }
 
@@ -438,7 +438,7 @@ async function startGame(game) {
 
   if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
   S.game = game;
-  S.poseBase = null;
+  poseTracker.reset();
   S.pose = null;
   S.score = 0;
   S.duration = game.duration ?? 60;
@@ -534,6 +534,52 @@ async function begin() {
   openMenu();
 }
 
+/* ---------------- instruction banner ---------------- */
+function wrapLines(ctx, text, maxW) {
+  const words = String(text).split(' ');
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? line + ' ' + word : word;
+    if (line && ctx.measureText(next).width > maxW) { lines.push(line); line = word; }
+    else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function drawInstruction(ctx) {
+  if (!S.game) return;
+  const text = S.game.instruction || INSTRUCTIONS[S.game.id];
+  if (!text) return;
+  const age = S.elapsed * 1000;
+  if (age > INSTRUCTION_MS) return;
+  const alpha = age > INSTRUCTION_MS - 700 ? (INSTRUCTION_MS - age) / 700 : 1;
+  ctx.save();
+  ctx.globalAlpha = core.clamp(alpha, 0, 1);
+  ctx.font = '800 21px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const maxW = Math.min(S.w * 0.88, 560);
+  const lines = wrapLines(ctx, text, maxW - 48);
+  const lh = 29;
+  let textW = 0;
+  for (const l of lines) textW = Math.max(textW, ctx.measureText(l).width);
+  const boxW = Math.min(maxW, textW + 48);
+  const boxH = lines.length * lh + 28;
+  const x = S.w / 2 - boxW / 2;
+  const y = Math.max(70, S.h * 0.11);
+  ctx.fillStyle = 'rgba(23,11,51,.84)';
+  core.roundRect(ctx, x, y, boxW, boxH, 18);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,210,63,.6)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#fff8ec';
+  lines.forEach((l, i) => ctx.fillText(l, S.w / 2, y + 14 + lh / 2 + i * lh));
+  ctx.restore();
+}
+
 /* ---------------- main loop ---------------- */
 function loop(ts) {
   requestAnimationFrame(loop);
@@ -594,6 +640,7 @@ function loop(ts) {
     }
     core.updateParts(dt);
     core.drawParts(ctx);
+    drawInstruction(ctx);
 
     const missing = S.game.needs === 'pose'
       ? !(S.pose && S.pose.visible)
