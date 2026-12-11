@@ -14,6 +14,11 @@ const GRACE_MS = 150;    // the pose is read this long after arrival too
 const LEAN_BAND = 0.07;  // screen widths the body must move to count as a step
 const JUMP_PASS = 0.16;  // shoulder or head rise, in torso heights, that is a real jump
 const DUCK_PASS = 0.09;  // body drop that is a real duck
+// the same three moves as fractions of HIS OWN measured body, from the
+// calibration: torso length for up and down, shoulder width for the steps
+const JUMP_FRAC = 0.16;
+const DUCK_FRAC = 0.09;
+const LEAN_FRAC = 0.35;
 // the check is a window, not an instant: it opens this long before the shape
 // reaches him and closes this long after. A harder level tightens the window,
 // it never demands a bigger or longer movement.
@@ -48,6 +53,7 @@ const g = {
   framing: 'none',
   history: [],
   baseX: null,
+  body: null,
   leanPeak: 0,
   lastNeed: '',
   bag: {}
@@ -101,6 +107,7 @@ function makeObject(api, forceNeed) {
     peakRise: 0,
     peakDrop: 0,
     peakLean: 0,
+    peakLeanPx: 0,
     seenFrames: 0,
     blindFrames: 0,
     openAt: 0,
@@ -505,6 +512,7 @@ export default {
   instruction: 'الشكل بييجي من الناحية اللي لازم تتحرك ناحيتها. طلع من تحت؟ انط لفوق. نزل من فوق؟ اتخبى. جه من الشمال؟ اتحرك يمين. جه من اليمين؟ اتحرك شمال. السهم اللي على الشكل بيقولك تروح فين',
 
   init(api) {
+    g.body = (api && api.body) || null;
     g.obj = null;
     g.nextAt = 0;
     g.flash = 0;
@@ -538,6 +546,9 @@ export default {
         peakRise: Math.round(g.obj.peakRise * 1000) / 1000,
         peakDrop: Math.round(g.obj.peakDrop * 1000) / 1000,
         peakLean: Math.round(g.obj.peakLean * 1000) / 1000,
+        peakLeanPx: Math.round(g.obj.peakLeanPx),
+        body: g.body ? { torsoPx: g.body.torsoPx, shoulderWPx: g.body.shoulderWPx, baseY: g.body.baseY, baseX: g.body.baseX } : null,
+        passPx: g.body ? { jump: Math.round(JUMP_FRAC * g.body.torsoPx), duck: Math.round(DUCK_FRAC * g.body.torsoPx), step: Math.round(LEAN_FRAC * g.body.shoulderWPx) } : null,
         seenFrames: g.obj.seenFrames,
         blindFrames: g.obj.blindFrames,
         window: { pre: g.obj.winPre, post: g.obj.winPost, openAt: g.obj.openAt }
@@ -634,20 +645,36 @@ export default {
       const reliable = !!(pose && pose.visible && pose.reliable !== false);
       if (reliable) {
         o.seenFrames++;
-        const pr = Number(pose.peakRise);
-        const pd = Number(pose.peakDrop);
-        if (Number.isFinite(pr)) o.peakRise = Math.max(o.peakRise, pr);
-        if (Number.isFinite(pd)) o.peakDrop = Math.max(o.peakDrop, pd);
+        const b = g.body;
+        if (b && b.torsoPx > 8 && pose.shoulder) {
+          // pixels moved from his own measured standing pose, so distance from
+          // the camera does not change what counts
+          o.peakRise = Math.max(o.peakRise, b.baseY - pose.shoulder.y);
+          o.peakDrop = Math.max(o.peakDrop, pose.shoulder.y - b.baseY);
+          if (b.shoulderWPx > 8) {
+            o.peakLeanPx = Math.max(o.peakLeanPx, Math.abs(pose.shoulder.x - b.baseX));
+          }
+        } else {
+          const pr = Number(pose.peakRise);
+          const pd = Number(pose.peakDrop);
+          if (Number.isFinite(pr)) o.peakRise = Math.max(o.peakRise, pr);
+          if (Number.isFinite(pd)) o.peakDrop = Math.max(o.peakDrop, pd);
+        }
         if (g.leanPeak > o.peakLean) o.peakLean = g.leanPeak;
       } else {
         o.blindFrames++;
       }
       if ((o.t - 1) * perT >= win.post) {
         o.resolved = true;
+        const b = g.body;
+        const usePx = !!(b && b.torsoPx > 8);
+        const jumpPass = usePx ? JUMP_FRAC * b.torsoPx : JUMP_PASS;
+        const duckPass = usePx ? DUCK_FRAC * b.torsoPx : DUCK_PASS;
+        const leanPass = usePx && b.shoulderWPx > 8 ? LEAN_FRAC * b.shoulderWPx : LEAN_BAND;
         let ok;
-        if (o.need === 'jump') ok = o.peakRise >= JUMP_PASS;
-        else if (o.need === 'duck') ok = o.peakDrop >= DUCK_PASS;
-        else ok = o.peakLean >= LEAN_BAND;
+        if (o.need === 'jump') ok = o.peakRise >= jumpPass;
+        else if (o.need === 'duck') ok = o.peakDrop >= duckPass;
+        else ok = usePx && b.shoulderWPx > 8 ? o.peakLeanPx >= leanPass : o.peakLean >= leanPass;
         if (ok) {
           o.dodged = true;
           g.dodges++;
