@@ -44,6 +44,12 @@ function layout(api) {
   });
 }
 
+// the level numbers, read wherever they are needed: this used to live inside
+// newRound and threw a ReferenceError from update and draw
+function lvOf(api) {
+  return (api.diff && api.diff.count) || { max: 4, dwell: 1 };
+}
+
 function newRound(api) {
   g.round++;
   g.mode = 'ask';
@@ -51,7 +57,7 @@ function newRound(api) {
   g.dwellId = null;
   g.dwellT = 0;
   g.emoji = pick(THINGS);
-  const lv = (api.diff && api.diff.count) || { max: 4, dwell: 1 };
+  const lv = lvOf(api);
   const maxN = Math.min(lv.max || 4, api.elapsed < 18 ? 4 : 5);
   g.count = 1 + ((Math.random() * maxN) | 0);
   const correct = g.count;
@@ -125,7 +131,7 @@ export default {
       g.dwellT = 0;
     }
     g.dwellT += dt;
-    if (g.dwellT >= DWELL * ((lv.dwell) || 1)) answer(api, over);
+    if (g.dwellT >= DWELL * ((lvOf(api).dwell) || 1)) answer(api, over);
   },
 
   draw(ctx, api) {
@@ -172,7 +178,7 @@ export default {
       ctx.restore();
 
       if (g.dwellId === c.id && g.mode === 'ask') {
-        api.ring(ctx, c.x, c.y, c.r + 12, g.dwellT / (DWELL * ((lv.dwell) || 1)), '#ffd23f', 9);
+        api.ring(ctx, c.x, c.y, c.r + 12, g.dwellT / (DWELL * ((lvOf(api).dwell) || 1)), '#ffd23f', 9);
       }
     }
 
