@@ -20,7 +20,13 @@ const CAM_H = 1.18;        // camera height above the road
 const HORIZON = 0.34;      // horizon, fraction of the screen height
 const FOCAL = 1.15;        // focal length, times the screen height
 const LANE_HOLD = 0.30;    // how far he must lean before the lane changes
-const CALIB_MS = 2000;     // he stands still this long and we learn his stand
+const CALIB_MAX_MS = 10000; // the guided stand-in-frame capture is a ceiling
+const CALIB_GOOD_MS = 1000; // a full, stable read this long finishes early
+const PART_HOLD_MS = 400;   // a body part counts as seen after this long
+const PART_VIS = 0.55;      // landmark visibility that counts as seen
+const TORSO_MIN = 0.10;     // torso this small means "come closer"
+const TORSO_MAX = 0.34;     // torso this big means "step back"
+const QUIET_MS = 1000;      // unreadable this long before play says anything
 const SLIDE_ON = 0.28;     // shoulders this far below his own stand, in torsos
 const SLIDE_OFF = 0.16;    // and back above this to stand up again (hysteresis)
 const SLIDE_HOLD = 0.25;   // seconds the duck must last before it counts
@@ -55,10 +61,14 @@ const g = {
   flash: 0,
   shake: 0,
   seen: false,
-  framing: 'none',
-  seenAt: 0,
+  anyPose: false,
+  unread: 0,
   // what his body is doing, measured against his own stand (see readBody)
-  cal: { n: 0, sy: 0, sx: 0, tr: 0, progress: 0 },
+  cal: {
+    progress: 0, good: 0, n: 0, buf: [], msg: '', done: 0,
+    hold: { head: 0, shoulders: 0, hips: 0, legs: 0 },
+    parts: { head: false, shoulders: false, hips: false, legs: false }
+  },
   base: { ok: false, shY: 0, shX: 0, torso: 0 },
   slideOn: false,
   slideHold: 0,
@@ -79,32 +89,100 @@ function knobs(api) {
 
 // His body as the game needs it: heights in units of his own torso, so the
 // same duck reads the same on a phone held near or far, tall child or small.
+// It also reports which parts of him the pose layer can see right now, and it
+// keeps working from the upper body alone when his legs are out of frame.
+function ptVis(p) { return p && typeof p.visibility === 'number' ? p.visibility : 1; }
+function seenPts(pts, idxs) {
+  for (const i of idxs) { if (!pts[i] || ptVis(pts[i]) < PART_VIS) return false; }
+  return true;
+}
+function midY(pts, a, b) { return (pts[a].y + pts[b].y) / 2; }
+function midX(pts, a, b) { return (pts[a].x + pts[b].x) / 2; }
+
 function readBody(api) {
-  const out = { ok: false, shY: 0, shX: 0, hipY: 0, torso: 0, conf: 0 };
+  const out = {
+    any: false, ok: false, shY: 0, shX: 0, hipY: 0, torso: 0, conf: 0, from: 'none',
+    parts: { head: false, shoulders: false, hips: false, legs: false }
+  };
   const pose = api.pose;
   if (!pose || !pose.visible) return out;
+  out.any = true;
   const w = api.w || 1;
   const h = api.h || 1;
   const pts = pose.points || [];
-  let shY, shX, hipY;
-  if (pts.length >= 25 && pts[11] && pts[12] && pts[23] && pts[24]) {
-    shY = (pts[11].y + pts[12].y) / 2 / h;
-    shX = (pts[11].x + pts[12].x) / 2 / w;
-    hipY = (pts[23].y + pts[24].y) / 2 / h;
-  } else if (pose.shoulder && pose.hip) {
-    shY = pose.shoulder.y / h;
-    shX = pose.shoulder.x / w;
-    hipY = pose.hip.y / h;
-  } else {
+
+  // a body given as two summary points (a test stub, or a pose layer that does
+  // not hand over landmarks): trust it as a whole body
+  if (pts.length < 29) {
+    if (pose.shoulder && pose.hip) {
+      out.shY = pose.shoulder.y / h;
+      out.shX = pose.shoulder.x / w;
+      out.hipY = pose.hip.y / h;
+      out.torso = out.hipY - out.shY;
+      out.conf = pose.confidence == null ? 1 : pose.confidence;
+      out.parts = { head: true, shoulders: true, hips: true, legs: true };
+      out.from = 'hip';
+      out.ok = out.conf >= POSE_MIN_VIS && out.torso >= 0.045;
+    }
     return out;
   }
+
+  out.parts.head = seenPts(pts, [0]) || seenPts(pts, [2, 5]);
+  out.parts.shoulders = seenPts(pts, [11, 12]);
+  out.parts.hips = seenPts(pts, [23, 24]);
+  out.parts.legs = seenPts(pts, [25, 26, 27, 28]);
+  if (!out.parts.shoulders) return out;
+
+  const shY = midY(pts, 11, 12) / h;
+  const shX = midX(pts, 11, 12) / w;
+  const noseY = pts[0] ? pts[0].y / h : null;
+  const hipY = out.parts.hips ? midY(pts, 23, 24) / h : null;
+  const kneeY = seenPts(pts, [25, 26]) ? midY(pts, 25, 26) / h : null;
+
+  // the torso is what every threshold is measured in, so take it from the hips
+  // when they are there, then the knees, then the head, in that order
+  let torso = 0;
+  let from = 'none';
+  if (hipY != null && hipY - shY > 0.03) { torso = hipY - shY; from = 'hip'; }
+  else if (kneeY != null && kneeY - shY > 0.05) { torso = (kneeY - shY) * 0.53; from = 'knee'; }
+  else if (noseY != null && shY - noseY > 0.02) { torso = (shY - noseY) / 0.36; from = 'nose'; }
+
   out.shY = shY;
   out.shX = shX;
-  out.hipY = hipY;
-  out.torso = hipY - shY;
-  out.conf = pose.confidence == null ? 1 : pose.confidence;
-  out.ok = out.conf >= POSE_MIN_VIS && out.torso >= 0.03;
+  out.hipY = hipY != null ? hipY : shY + torso;
+  out.torso = clamp(torso, 0, 1);
+  out.from = from;
+  out.conf = Math.min(ptVis(pts[11]), ptVis(pts[12]));
+  out.ok = out.torso >= 0.045 && out.conf >= POSE_MIN_VIS;
   return out;
+}
+
+// Take the stand we just measured: the last second of a readable body is what
+// the round is measured against, not the whole ten seconds he spent shuffling.
+function applyCalib() {
+  const c = g.cal;
+  const n = Math.max(1, c.buf.length);
+  let sy = 0;
+  let sx = 0;
+  let tr = 0;
+  for (const b of c.buf) { sy += b.sy; sx += b.sx; tr += b.tr; }
+  g.base.shY = sy / n;
+  g.base.shX = sx / n;
+  g.base.torso = tr / n;
+  g.base.ok = c.buf.length >= 12;
+}
+
+// Exactly what is missing and what to do about it, one line at a time.
+function calibMessage(body) {
+  if (!body.any) return 'قف قدام الكاميرا عشان أشوفك';
+  if (!body.parts.head && !body.parts.shoulders) return 'قف قدام الكاميرا عشان أشوفك';
+  if (!body.parts.shoulders) return 'النور قليل، قرب من الكاميرا';
+  if (body.torso < TORSO_MIN) return 'قرب شوية من الكاميرا';
+  if (!body.parts.hips && !body.parts.legs) return 'رجلك مش في الكادر، ابعد خطوة';
+  if (!body.parts.legs) return 'ابعد خطوة صغيرة عشان تبان رجلك';
+  if (body.torso > TORSO_MAX) return 'ابعد خطوة لورا';
+  if (!body.parts.head) return 'خلي راسك في الكادر';
+  return 'ثبت كده، أنا باخد مقاسك';
 }
 
 function camX() {
@@ -801,7 +879,8 @@ export default {
   color: '#7fc4f2',
   needs: 'pose',
   duration: DURATION,
-  hint: 'ابعد خطوة لورا عشان نشوف جسمك كله',
+  hasCalib: true,
+  hint: 'قف قدام الكاميرا عشان أشوفك',
   instruction: '',
 
   init(api) {
@@ -833,9 +912,13 @@ export default {
     g.flash = 0;
     g.shake = 0;
     g.seen = false;
-    g.framing = 'none';
-    g.seenAt = 0;
-    g.cal = { n: 0, sy: 0, sx: 0, tr: 0, progress: 0 };
+    g.anyPose = false;
+    g.unread = 0;
+    g.cal = {
+      progress: 0, good: 0, n: 0, buf: [], msg: '', done: 0,
+      hold: { head: 0, shoulders: 0, hips: 0, legs: 0 },
+      parts: { head: false, shoulders: false, hips: false, legs: false }
+    };
     g.base = { ok: false, shY: 0, shX: 0, torso: 0 };
     g.slideOn = false;
     g.slideHold = 0;
@@ -848,6 +931,9 @@ export default {
     g.laneWant = 1;
     g.laneAt = 0;
     g.knobs = knobs(api);
+    // the clock waits while he gets into frame: the stand check is setup, not
+    // part of his round
+    if (api.holdClock) api.holdClock(true);
   },
 
   debug(api) {
@@ -868,7 +954,17 @@ export default {
       poseOk: g.poseOk,
       lowLight: g.lowLight,
       base: g.base.ok ? { shY: Math.round(g.base.shY * 1000) / 1000, torso: Math.round(g.base.torso * 1000) / 1000 } : null,
-      calib: g.phase === 'calib' ? { progress: Math.round((g.cal.progress || 0) * 100) / 100, n: g.cal.n } : null,
+      unread: Math.round(g.unread),
+      calib: g.phase === 'calib'
+        ? {
+          progress: Math.round((g.cal.progress || 0) * 100) / 100,
+          n: g.cal.n,
+          good: Math.round(g.cal.good),
+          done: !!g.cal.done,
+          msg: g.cal.msg,
+          parts: { ...g.cal.parts }
+        }
+        : null,
       obstacles: g.obstacles.map((o) => ({ kind: o.spec.kind, lane: o.lane, z: Math.round(o.z * 10) / 10, hit: !!o.hit, passed: !!o.passed })),
       knobs: g.knobs
     };
@@ -885,43 +981,50 @@ export default {
     const pose = api.pose;
     const body = readBody(api);
     g.seen = !!(pose && pose.visible);
+    g.anyPose = body.any;
     g.poseOk = body.ok;
-    if (g.seen) {
-      g.framing = pose.framing || 'good';
-      g.seenAt = api.now;
-    } else if (api.now - g.seenAt > 1400) {
-      g.framing = 'none';
-    }
+    g.unread = body.ok ? 0 : g.unread + dt * 1000;
 
-    // ---- his stand: two seconds of standing still, so the slide can be a
-    // measured drop from it instead of a guess
+    // ---- the guided stand check: he lines himself up in the frame while the
+    // checklist fills. Ten seconds is the ceiling, a good read finishes early.
     if (g.phase === 'calib') {
       g.scroll += dt * 3;
       g.run += dt * 0.6;
       g.slide = Math.max(0, g.slide - dt * 6);
-      if (body.ok) {
-        g.cal.n += 1;
-        g.cal.sy += body.shY;
-        g.cal.sx += body.shX;
-        g.cal.tr += body.torso;
+      const c = g.cal;
+      let full = true;
+      for (const k of ['head', 'shoulders', 'hips', 'legs']) {
+        c.hold[k] = body.parts[k] ? Math.min(PART_HOLD_MS, c.hold[k] + dt * 1000) : Math.max(0, c.hold[k] - dt * 1600);
+        c.parts[k] = c.hold[k] >= PART_HOLD_MS;
+        if (!c.parts[k]) full = false;
       }
-      g.cal.progress = clamp(g.phaseAt / CALIB_MS, 0, 1);
-      const need = Math.round((CALIB_MS / 1000) * 15);
-      if (g.phaseAt >= CALIB_MS && g.cal.n >= need) {
-        g.base.shY = g.cal.sy / g.cal.n;
-        g.base.shX = g.cal.sx / g.cal.n;
-        g.base.torso = g.cal.tr / g.cal.n;
-        g.base.ok = true;
+      c.good = full ? c.good + dt * 1000 : Math.max(0, c.good - dt * 900);
+      if (body.ok) {
+        c.n += 1;
+        c.buf.push({ sy: body.shY, sx: body.shX, tr: body.torso });
+        if (c.buf.length > 40) c.buf.shift();
+      }
+      c.progress = clamp(g.phaseAt / CALIB_MAX_MS, 0, 1);
+      c.msg = calibMessage(body);
+
+      if (!c.done) {
+        const enough = c.buf.length >= 12;
+        if ((c.good >= CALIB_GOOD_MS && enough) || (g.phaseAt >= CALIB_MAX_MS && enough)) {
+          applyCalib();
+          c.done = api.now;
+          api.boop && api.boop(660);
+          api.success && api.success();
+        } else if (g.phaseAt >= CALIB_MAX_MS + 2000) {
+          // ten seconds and still nothing usable: start anyway, and leave the
+          // slide switched off until he is readable
+          if (enough) applyCalib(); else g.base.ok = false;
+          c.done = api.now;
+        }
+      } else if (api.now - c.done > 800) {
         g.phase = 'play';
         g.phaseAt = 0;
-        g.nextAt = api.now + 700;
-        api.boop && api.boop(660);
-      } else if (g.phaseAt >= CALIB_MS * 2.4) {
-        // he never stood clear: play anyway, but never guess a slide
-        g.base.ok = false;
-        g.phase = 'play';
-        g.phaseAt = 0;
-        g.nextAt = api.now + 700;
+        g.nextAt = api.now + 600;
+        if (api.holdClock) api.holdClock(false);
       }
       return;
     }
@@ -1017,7 +1120,15 @@ export default {
     if (g.phase === 'teach') {
       g.scroll += dt * 3;
       g.run += dt;
-      if (g.phaseAt > 3000) { g.phase = 'calib'; g.phaseAt = 0; g.cal = { n: 0, sy: 0, sx: 0, tr: 0, progress: 0 }; }
+      if (g.phaseAt > 3000) {
+        g.phase = 'calib';
+        g.phaseAt = 0;
+        g.cal = {
+          progress: 0, good: 0, n: 0, buf: [], msg: '', done: 0,
+          hold: { head: 0, shoulders: 0, hips: 0, legs: 0 },
+          parts: { head: false, shoulders: false, hips: false, legs: false }
+        };
+      }
       return;
     }
 
@@ -1203,9 +1314,12 @@ export default {
       ctx.fill();
       ctx.restore();
 
-      const msg = g.framing === 'none' ? 'قف قدام الكاميرا'
-        : g.framing !== 'good' ? 'ابعد شوية لورا'
-          : (g.lowLight && g.dim > DIM_MS ? 'النور وحش شوية، قرب من الكاميرا' : null);
+      // no nagging: once he is calibrated the game plays on whatever it can see,
+      // legs or no legs. A hint only shows if the body has been unreadable for
+      // a whole second, and it sits in the HUD slot, never as a big overlay.
+      const msg = g.unread > QUIET_MS
+        ? (g.anyPose ? 'النور وحش شوية، قرب من الكاميرا' : 'قف قدام الكاميرا')
+        : null;
       if (msg) {
         ctx.save();
         ctx.font = '800 17px ' + FONT;
@@ -1230,67 +1344,164 @@ export default {
     if (g.phase === 'calib') this.drawCalib(ctx, api);
   },
 
-  // The stand check: he holds still, a ring fills, and the bar shows the
-  // shoulder height that got captured, so he can see it took.
+  // The stand check: a dim silhouette shows where his body needs to be, a
+  // checklist says which parts the camera can see right now, and one line says
+  // exactly what to do about whatever is missing.
   drawCalib(ctx, api) {
     const w = api.w;
     const h = api.h;
-    const prog = clamp(g.cal.progress || 0, 0, 1);
-    const shNow = g.cal.n ? g.cal.sy / g.cal.n : 0;
+    const c = g.cal;
+    const F = FONT;
+    const seenCol = '#39e0b0';
+
     ctx.save();
-    ctx.fillStyle = 'rgba(10,17,34,.55)';
+    ctx.fillStyle = 'rgba(10,17,34,.88)';
     ctx.fillRect(0, 0, w, h);
-    const pw = Math.min(w - 44, 330);
-    const ph = 306;
-    const px = (w - pw) / 2;
-    const py = h * 0.17;
-    ctx.fillStyle = 'rgba(16,26,46,.95)';
-    api.roundRect(ctx, px, py, pw, ph, 26);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(127,196,242,.4)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffd23f';
-    ctx.font = '900 30px ' + FONT;
-    ctx.fillText('قف مستقيم', w / 2, py + 44);
-    ctx.fillStyle = 'rgba(255,248,236,.85)';
-    ctx.font = '800 16px ' + FONT;
-    ctx.fillText('ثبت ثانيتين وأنا أقيس طولك', w / 2, py + 80);
+    ctx.font = '900 ' + Math.round(Math.min(w * 0.075, 30)) + 'px ' + F;
+    ctx.fillText('قف في النص', w / 2, h * 0.135);
+    ctx.fillStyle = 'rgba(255,248,236,.8)';
+    ctx.font = '800 ' + Math.round(Math.min(w * 0.042, 16)) + 'px ' + F;
+    ctx.fillText('باخد مقاس جسمك عشان اللعبة تفهمك', w / 2, h * 0.175);
 
-    const r = 52;
-    const ccx = w / 2;
-    const ccy = py + 158;
-    ctx.lineWidth = 12;
+    // ---- the silhouette: where the head, shoulders, hips and feet need to be
+    const bx = w * 0.36;
+    const top = h * 0.225;
+    const headH = h * 0.075;
+    const shY = h * 0.325;
+    const hipY = h * 0.505;
+    const ankleY = h * 0.755;
+    const shW = w * 0.115;
+    const hipW = w * 0.085;
+    const on = (k) => (c.parts[k] ? seenCol : 'rgba(255,248,236,.3)');
+    const fillFor = (k) => (c.parts[k] ? 'rgba(57,224,176,.18)' : 'rgba(255,248,236,.06)');
+    const strokeFor = (k) => (c.parts[k] ? seenCol : 'rgba(255,248,236,.3)');
+
+    // legs first, so the torso sits over them
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255,248,236,.16)';
-    ctx.beginPath();
-    ctx.arc(ccx, ccy, r, 0, TAU);
-    ctx.stroke();
-    ctx.strokeStyle = prog >= 1 ? '#39e0b0' : '#7fc4f2';
-    ctx.beginPath();
-    ctx.arc(ccx, ccy, r, -Math.PI / 2, -Math.PI / 2 + TAU * prog);
-    ctx.stroke();
-    ctx.fillStyle = '#fff8ec';
-    ctx.font = '900 24px ' + FONT;
-    ctx.fillText(Math.round(prog * 100) + '%', ccx, ccy);
+    ctx.lineWidth = Math.max(7, w * 0.022);
+    for (const side of [-1, 1]) {
+      ctx.strokeStyle = strokeFor('legs');
+      ctx.beginPath();
+      ctx.moveTo(bx + side * hipW * 0.7, hipY);
+      ctx.lineTo(bx + side * hipW * 0.55, ankleY);
+      ctx.stroke();
+      ctx.fillStyle = fillFor('legs');
+      api.roundRect(ctx, bx + side * hipW * 0.55 - w * 0.035, ankleY - 4, w * 0.07, h * 0.022, 6);
+      ctx.fill();
+      ctx.strokeStyle = strokeFor('legs');
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.lineWidth = Math.max(7, w * 0.022);
+    }
 
-    const bw = pw - 64;
-    const bx = px + 32;
-    const by = py + 232;
-    ctx.fillStyle = 'rgba(255,248,236,.16)';
-    api.roundRect(ctx, bx, by, bw, 14, 7);
+    // torso from shoulders to hips
+    ctx.beginPath();
+    ctx.moveTo(bx - shW, shY);
+    ctx.lineTo(bx + shW, shY);
+    ctx.lineTo(bx + hipW, hipY);
+    ctx.lineTo(bx - hipW, hipY);
+    ctx.closePath();
+    ctx.fillStyle = fillFor(c.parts.hips || c.parts.shoulders ? (c.parts.hips ? 'hips' : 'shoulders') : 'x');
     ctx.fill();
-    if (g.cal.n) {
-      ctx.fillStyle = '#39e0b0';
-      api.roundRect(ctx, bx, by, Math.max(8, bw * clamp(shNow, 0, 1)), 14, 7);
+    ctx.strokeStyle = strokeFor(c.parts.hips ? 'hips' : 'shoulders');
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // arms: short and angled out, so they never read as a second pair of legs
+    ctx.lineWidth = Math.max(5, w * 0.015);
+    ctx.strokeStyle = 'rgba(255,248,236,.22)';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(bx + side * shW, shY + h * 0.008);
+      ctx.lineTo(bx + side * shW * 1.42, hipY - h * 0.055);
+      ctx.stroke();
+    }
+
+    // head
+    const hw = headH * 0.82;
+    ctx.fillStyle = fillFor('head');
+    api.roundRect(ctx, bx - hw / 2, top, hw, headH, headH * 0.34);
+    ctx.fill();
+    ctx.strokeStyle = strokeFor('head');
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // ---- the checklist, one row per part, right to left
+    const rows = [
+      { k: 'head', t: 'الراس' },
+      { k: 'shoulders', t: 'الكتفين' },
+      { k: 'hips', t: 'الوسط' },
+      { k: 'legs', t: 'الرجلين' }
+    ];
+    const rowY = h * 0.285;
+    const rowGap = h * 0.082;
+    ctx.textAlign = 'right';
+    ctx.font = '800 ' + Math.round(Math.min(w * 0.05, 19)) + 'px ' + F;
+    rows.forEach((r, i) => {
+      const y = rowY + i * rowGap;
+      const done = !!c.parts[r.k];
+      const bxs = w - 22 - 26;
+      ctx.fillStyle = done ? 'rgba(57,224,176,.22)' : 'rgba(255,248,236,.08)';
+      api.roundRect(ctx, bxs, y - 13, 26, 26, 8);
+      ctx.fill();
+      ctx.strokeStyle = done ? seenCol : 'rgba(255,248,236,.28)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      if (done) {
+        ctx.strokeStyle = seenCol;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(bxs + 7, y + 1);
+        ctx.lineTo(bxs + 11, y + 6);
+        ctx.lineTo(bxs + 19, y - 6);
+        ctx.stroke();
+      }
+      ctx.fillStyle = done ? '#fff8ec' : 'rgba(255,248,236,.5)';
+      ctx.fillText(r.t, bxs - 10, y);
+    });
+
+    // ---- how the hold is going, and the ceiling he has left
+    const bw = Math.min(w - 64, 300);
+    const bxp = (w - bw) / 2;
+    const byp = h * 0.815;
+    const holdFill = clamp(c.good / CALIB_GOOD_MS, 0, 1);
+    ctx.fillStyle = 'rgba(255,248,236,.16)';
+    api.roundRect(ctx, bxp, byp, bw, 12, 6);
+    ctx.fill();
+    if (holdFill > 0) {
+      ctx.fillStyle = seenCol;
+      api.roundRect(ctx, bxp, byp, Math.max(10, bw * holdFill), 12, 6);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(255,248,236,.82)';
-    ctx.font = '800 14px ' + FONT;
-    ctx.fillText(g.cal.n ? 'كتفك عند ' + Math.round(shNow * 100) + '% من الكادر' : 'مش شايفك، قرب من الكاميرا', w / 2, by + 34);
+
+    ctx.textAlign = 'center';
+    ctx.font = '800 ' + Math.round(Math.min(w * 0.045, 17)) + 'px ' + F;
+    if (c.done) {
+      ctx.fillStyle = seenCol;
+      ctx.font = '900 ' + Math.round(Math.min(w * 0.09, 34)) + 'px ' + F;
+      ctx.fillText('تمام!', w / 2, h * 0.885);
+      // a tick over the whole figure
+      ctx.strokeStyle = seenCol;
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx - w * 0.06, hipY - h * 0.03);
+      ctx.lineTo(bx - w * 0.01, hipY + h * 0.03);
+      ctx.lineTo(bx + w * 0.09, hipY - h * 0.08);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#fff8ec';
+      const left = Math.max(0, Math.ceil((CALIB_MAX_MS - g.phaseAt) / 1000));
+      ctx.fillText(c.msg || 'قف قدام الكاميرا', w / 2, h * 0.885);
+      ctx.fillStyle = 'rgba(255,248,236,.55)';
+      ctx.font = '800 ' + Math.round(Math.min(w * 0.038, 14)) + 'px ' + F;
+      ctx.fillText('لسه ' + left + ' ثانية', w / 2, h * 0.925);
+    }
     ctx.restore();
   },
 
@@ -1397,7 +1608,7 @@ export default {
     ctx.fillStyle = '#8d93a1';
     ctx.fillRect(gxp - gw / 2, y3 - gw * 0.5, postW, gw);
     ctx.fillRect(gxp + gw / 2 - postW, y3 - gw * 0.5, postW, gw);
-    ctx.fillStyle = '#c8394a';
+    ctx.fillStyle = '#2fbf71';
     api.roundRect(ctx, gxp - gw / 2, y3 - gw * 0.5, gw, gw * 0.22, 3);
     ctx.fill();
     ctx.fillStyle = '#e8a34a';
@@ -1422,9 +1633,34 @@ export default {
     ctx.restore();
   },
 
-  cleanup() {
+  // Re-run the stand check mid-round, from the button in the HUD: no restart,
+  // no lost score, and the clock waits while he lines up again.
+  recalibrate(api) {
+    g.phase = 'calib';
+    g.phaseAt = 0;
+    g.cal = {
+      progress: 0, good: 0, n: 0, buf: [], msg: '', done: 0,
+      hold: { head: 0, shoulders: 0, hips: 0, legs: 0 },
+      parts: { head: false, shoulders: false, hips: false, legs: false }
+    };
+    g.base = { ok: false, shY: 0, shX: 0, torso: 0 };
+    g.slideOn = false;
+    g.slideHold = 0;
+    g.slideDrop = 0;
+    g.slide = 0;
+    g.laneWant = g.lane;
+    g.lastShY = null;
+    g.jitter = 0;
+    g.unread = 0;
+    g.obstacles = [];
+    g.nextAt = 0;
+    if (api && api.holdClock) api.holdClock(true);
+  },
+
+  cleanup(api) {
     g.obstacles = [];
     g.dust = [];
+    if (api && api.holdClock) api.holdClock(false);
   },
 
   result(score) {
