@@ -1228,6 +1228,9 @@ export default {
 
   update(dt, api) {
     g.phaseAt += dt * 1000;
+    // the picker and the teach card are reading time, not playing: the round
+    // clock waits, so choosing a character never costs him part of his minute
+    if ((g.phase === 'pick' || g.phase === 'teach') && api.holdClock) api.holdClock(true);
     if (g.phase === 'pick') {
       g.pickAt += dt;
       return;
@@ -2018,7 +2021,7 @@ export default {
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,248,236,.9)';
     ctx.font = '800 ' + Math.round(Math.min(w * 0.042, 16)) + 'px ' + F;
-    ctx.fillText('جسمك هو اللي بيحرّك الكلب', w / 2, h * 0.83);
+    ctx.fillText('جسمك هو اللي بيحرّك ' + charCfg(g.kind).name, w / 2, h * 0.83);
     ctx.restore();
   },
 
