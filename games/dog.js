@@ -145,24 +145,23 @@ function dust(api, n, spread) {
   }
 }
 
-function drawDog(ctx, api, t) {
-  const p = proj(api, g.dogX, g.dogY, DOG_Z);
-  const s = p.s * 0.5;              // one world unit, in pixels, scaled for the dog
-  const slide = g.slide > 0 ? clamp(g.slide, 0, 1) : 0;
-  const runRate = g.air ? 5 : 12;
-  const ph = g.run * runRate;
-  const stumble = g.stumble;
-  const squash = g.squash;
-  const airStretch = g.air ? clamp(g.vy / 8, -0.35, 0.45) : 0;
+// The dog, drawn from behind at a given point and scale. Shared by the game and
+// the teach card so the icon is the same animal.
+function dogBody(ctx, api, x, y, s, st) {
+  const slide = st.slide || 0;
+  const air = !!st.air;
+  const stumble = st.stumble || 0;
+  const squash = st.squash || 0;
+  const ph = st.ph || 0;
+  const airStretch = air ? clamp((st.vy || 0) / 8, -0.35, 0.45) : 0;
 
   const fur = '#e8a34a';
   const furDark = '#c9822f';
   const cream = '#ffe0b3';
-  const ink = '#4a2b12';
 
   ctx.save();
-  ctx.translate(p.x, p.y);
-  if (stumble > 0) ctx.rotate(Math.sin(t * 34) * 0.14 * stumble);
+  ctx.translate(x, y);
+  if (stumble > 0) ctx.rotate(Math.sin(st.t * 34) * 0.14 * stumble);
   const sy = (1 - slide * 0.42) * (1 - squash * 0.18 + Math.max(0, airStretch) * 0.14);
   const sx = (1 + slide * 0.18) * (1 + squash * 0.12 - Math.max(0, airStretch) * 0.1);
   ctx.scale(sx, sy);
@@ -171,10 +170,9 @@ function drawDog(ctx, api, t) {
   const bodyH = s * 0.6;
   const bodyY = -bodyH - s * 0.18;
 
-  // hind legs, alternating, seen from behind
   const swing = Math.sin(ph);
   for (const side of [-1, 1]) {
-    const lift = g.air ? s * 0.1 : Math.max(0, swing * side) * s * 0.14;
+    const lift = air ? s * 0.1 : Math.max(0, swing * side) * s * 0.14;
     const hx = side * bodyW * 0.28;
     ctx.strokeStyle = furDark;
     ctx.lineWidth = s * 0.15;
@@ -191,7 +189,6 @@ function drawDog(ctx, api, t) {
     ctx.stroke();
   }
 
-  // tail, up and wagging
   const wag = Math.sin(ph * 1.5) * s * 0.18;
   ctx.strokeStyle = furDark;
   ctx.lineWidth = s * 0.13;
@@ -201,16 +198,13 @@ function drawDog(ctx, api, t) {
   ctx.quadraticCurveTo(wag * 0.6, bodyY - s * 0.22, wag, bodyY - s * 0.5);
   ctx.stroke();
 
-  // body, seen from behind
   ctx.fillStyle = fur;
   api.roundRect(ctx, -bodyW / 2, bodyY, bodyW, bodyH, bodyH * 0.42);
   ctx.fill();
-  // back patch
   ctx.fillStyle = furDark;
   api.roundRect(ctx, -bodyW * 0.16, bodyY + bodyH * 0.1, bodyW * 0.32, bodyH * 0.7, bodyH * 0.2);
   ctx.fill();
 
-  // front paws peeking out at the sides
   for (const side of [-1, 1]) {
     const px = side * bodyW * 0.42;
     const py = bodyY + bodyH * 0.7 + Math.max(0, -swing * side) * s * 0.06;
@@ -219,15 +213,13 @@ function drawDog(ctx, api, t) {
     ctx.fill();
   }
 
-  // head, seen from behind: rounded skull with two flapping ears
   const headR = s * 0.28;
   const headY = bodyY - headR * 0.55;
   ctx.fillStyle = fur;
   api.roundRect(ctx, -headR, headY - headR, headR * 2, headR * 1.9, headR * 0.75);
   ctx.fill();
-  // ears
   for (const side of [-1, 1]) {
-    const flap = Math.sin(ph * 1.2 + (side > 0 ? 0.6 : 0)) * 0.3 + (g.air ? -0.35 : 0);
+    const flap = Math.sin(ph * 1.2 + (side > 0 ? 0.6 : 0)) * 0.3 + (air ? -0.35 : 0);
     ctx.save();
     ctx.translate(side * headR * 0.85, headY - headR * 0.75);
     ctx.rotate(side * (0.35 + flap));
@@ -236,14 +228,17 @@ function drawDog(ctx, api, t) {
     ctx.fill();
     ctx.restore();
   }
-  // collar
   ctx.fillStyle = '#ff4d6d';
   api.roundRect(ctx, -headR * 0.85, headY + headR * 0.55, headR * 1.7, headR * 0.32, headR * 0.14);
   ctx.fill();
 
   ctx.restore();
+}
 
-  // shadow on the road under the dog
+function drawDog(ctx, api, t) {
+  const p = proj(api, g.dogX, g.dogY, DOG_Z);
+  const s = p.s * 0.5;
+
   const sh = proj(api, g.dogX, 0, DOG_Z);
   ctx.save();
   ctx.globalAlpha = 0.34 - clamp(g.dogY, 0, 1) * 0.18;
@@ -252,6 +247,16 @@ function drawDog(ctx, api, t) {
   ctx.ellipse(sh.x, sh.y, s * 0.5, s * 0.16, 0, 0, TAU);
   ctx.fill();
   ctx.restore();
+
+  dogBody(ctx, api, p.x, p.y, s, {
+    slide: g.slide,
+    air: g.air,
+    stumble: g.stumble,
+    squash: g.squash,
+    vy: g.vy,
+    ph: g.run * (g.air ? 5 : 12),
+    t
+  });
 }
 
 /* ---------------- scene ---------------- */
@@ -767,7 +772,7 @@ export default {
     const h = api.h;
     const F = FONT;
     ctx.save();
-    ctx.fillStyle = 'rgba(10,17,34,.88)';
+    ctx.fillStyle = 'rgba(10,17,34,.95)';
     ctx.fillRect(0, 0, w, h);
 
     ctx.textAlign = 'center';
@@ -776,96 +781,117 @@ export default {
     ctx.font = '900 ' + Math.round(Math.min(w * 0.085, 34)) + 'px ' + F;
     ctx.fillText('إزاي تلعب', w / 2, h * 0.13);
 
-    // three lanes drawn from above, with the dog in the middle and side arrows
-    const laneTop = h * 0.22;
-    const laneH = h * 0.12;
-    const laneW = w * 0.22;
-    const cx = w / 2;
+    // Two columns: the picture on the right, its label on the left, one row each.
+    const colRight = w * 0.95;
+    const colLeft = w * 0.06;
+    const labelRight = w * 0.56;
+    const rows = [h * 0.31, h * 0.5, h * 0.68];
+
+    const label = (text, y, size) => {
+      let px = size;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 ' + px + 'px ' + F;
+      let guard = 0;
+      while (ctx.measureText(text).width > labelRight - colLeft && px > 11 && guard++ < 20) {
+        px -= 1;
+        ctx.font = '800 ' + px + 'px ' + F;
+      }
+      ctx.fillStyle = '#fff8ec';
+      ctx.fillText(text, labelRight, y);
+    };
+
+    // row 1: three lanes from above, the dog in the middle, arrows either side
+    const laneW = w * 0.088;
+    const laneH = h * 0.082;
+    const midX = colRight - laneW * 1.5;
+    const y1 = rows[0];
     for (let i = 0; i < 3; i++) {
-      const x = cx + (i - 1) * laneW;
-      ctx.fillStyle = i === 1 ? '#5c6472' : '#4a515d';
-      api.roundRect(ctx, x - laneW * 0.46, laneTop, laneW * 0.92, laneH, 10);
+      const x = midX + (i - 1) * laneW * 1.06;
+      ctx.fillStyle = i === 1 ? '#5c6472' : '#464d59';
+      api.roundRect(ctx, x - laneW / 2, y1 - laneH / 2, laneW, laneH, 6);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,246,205,.6)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,246,205,.55)';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-    // the dog in the middle lane
-    ctx.fillStyle = '#e8a34a';
-    api.roundRect(ctx, cx - laneW * 0.16, laneTop + laneH * 0.3, laneW * 0.32, laneH * 0.42, laneH * 0.18);
-    ctx.fill();
-    ctx.fillStyle = '#c9822f';
-    api.roundRect(ctx, cx - laneW * 0.06, laneTop + laneH * 0.22, laneW * 0.12, laneH * 0.3, laneH * 0.1);
-    ctx.fill();
-    // side arrows
+    dogBody(ctx, api, midX, y1 + laneH * 0.46, laneW * 0.5, { ph: 0.7, t: api.now / 1000, slide: 0, air: false });
     ctx.strokeStyle = '#39e0b0';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     for (const side of [-1, 1]) {
-      const ax = cx + side * laneW * 1.15;
-      const ay = laneTop + laneH * 0.5;
+      const ax = midX + side * laneW * 1.9;
+      const ay = y1;
       ctx.beginPath();
-      ctx.moveTo(ax - side * 16, ay);
-      ctx.lineTo(ax + side * 16, ay);
-      ctx.moveTo(ax + side * 6, ay - 10);
-      ctx.lineTo(ax + side * 16, ay);
-      ctx.lineTo(ax + side * 6, ay + 10);
+      ctx.moveTo(ax - side * 7, ay);
+      ctx.lineTo(ax + side * 7, ay);
+      ctx.moveTo(ax + side * 2, ay - 5);
+      ctx.lineTo(ax + side * 7, ay);
+      ctx.lineTo(ax + side * 2, ay + 5);
       ctx.stroke();
     }
-    ctx.fillStyle = '#fff8ec';
-    ctx.font = '800 ' + Math.round(Math.min(w * 0.045, 17)) + 'px ' + F;
-    ctx.fillText('اتحرك يمين وشمال تغيّر الحارة', cx, laneTop + laneH + h * 0.028);
+    label('اتحرك يمين وشمال تغيّر الحارة', y1, Math.min(w * 0.043, 16));
 
-    // jump: a crate with an up arrow and the dog above it
-    const jy = h * 0.44;
+    // row 2: a crate with an up arrow
+    const y2 = rows[1];
+    const cw = w * 0.11;
+    const cxp = colRight - cw * 0.8;
     ctx.fillStyle = '#c98b3f';
-    api.roundRect(ctx, w * 0.2, jy, w * 0.16, h * 0.07, 6);
+    api.roundRect(ctx, cxp - cw / 2, y2 - cw * 0.32, cw, cw * 0.64, 5);
     ctx.fill();
-    ctx.fillStyle = '#e8a34a';
-    api.roundRect(ctx, w * 0.22, jy - h * 0.08, w * 0.12, h * 0.05, h * 0.02);
-    ctx.fill();
-    ctx.strokeStyle = '#ffd23f';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.13, jy + h * 0.03);
-    ctx.lineTo(w * 0.13, jy - h * 0.09);
-    ctx.moveTo(w * 0.13 - 9, jy - h * 0.07);
-    ctx.lineTo(w * 0.13, jy - h * 0.095);
-    ctx.lineTo(w * 0.13 + 9, jy - h * 0.07);
+    ctx.strokeStyle = '#8f5f26';
+    ctx.lineWidth = 2.5;
     ctx.stroke();
-    ctx.fillStyle = '#fff8ec';
-    ctx.font = '800 ' + Math.round(Math.min(w * 0.045, 17)) + 'px ' + F;
-    ctx.textAlign = 'left';
-    ctx.fillText('انط فوق الصندوق', w * 0.4, jy + h * 0.025);
+    ctx.beginPath();
+    ctx.moveTo(cxp - cw / 2 + 2, y2);
+    ctx.lineTo(cxp + cw / 2 - 2, y2);
+    ctx.moveTo(cxp - cw * 0.18, y2 - cw * 0.32 + 2);
+    ctx.lineTo(cxp - cw * 0.18, y2);
+    ctx.moveTo(cxp + cw * 0.18, y2);
+    ctx.lineTo(cxp + cw * 0.18, y2 + cw * 0.32 - 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffd23f';
+    ctx.lineWidth = 5;
+    const axp = cxp - cw * 1.15;
+    ctx.beginPath();
+    ctx.moveTo(axp, y2 + cw * 0.45);
+    ctx.lineTo(axp, y2 - cw * 0.42);
+    ctx.moveTo(axp - 6, y2 - cw * 0.28);
+    ctx.lineTo(axp, y2 - cw * 0.46);
+    ctx.lineTo(axp + 6, y2 - cw * 0.28);
+    ctx.stroke();
+    label('انط فوق الصندوق', y2, Math.min(w * 0.043, 16));
 
-    // slide: a high bar with a down arrow and the dog low under it
-    const sy = h * 0.6;
-    ctx.fillStyle = '#c8394a';
-    api.roundRect(ctx, w * 0.2, sy - h * 0.06, w * 0.16, h * 0.022, 4);
-    ctx.fill();
+    // row 3: a gate with a down arrow
+    const y3 = rows[2];
+    const gw = w * 0.11;
+    const gxp = colRight - gw * 0.8;
+    const postW = Math.max(4, gw * 0.1);
     ctx.fillStyle = '#8d93a1';
-    ctx.fillRect(w * 0.2, sy - h * 0.06, w * 0.02, h * 0.09);
-    ctx.fillRect(w * 0.34, sy - h * 0.06, w * 0.02, h * 0.09);
+    ctx.fillRect(gxp - gw / 2, y3 - gw * 0.5, postW, gw);
+    ctx.fillRect(gxp + gw / 2 - postW, y3 - gw * 0.5, postW, gw);
+    ctx.fillStyle = '#c8394a';
+    api.roundRect(ctx, gxp - gw / 2, y3 - gw * 0.5, gw, gw * 0.22, 3);
+    ctx.fill();
     ctx.fillStyle = '#e8a34a';
-    api.roundRect(ctx, w * 0.22, sy + h * 0.005, w * 0.13, h * 0.022, h * 0.01);
+    api.roundRect(ctx, gxp - gw * 0.34, y3 + gw * 0.24, gw * 0.68, gw * 0.16, gw * 0.08);
     ctx.fill();
     ctx.strokeStyle = '#39b6ff';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 5;
+    const adp = gxp - gw * 1.15;
     ctx.beginPath();
-    ctx.moveTo(w * 0.13, sy - h * 0.09);
-    ctx.lineTo(w * 0.13, sy - h * 0.01);
-    ctx.moveTo(w * 0.13 - 9, sy - h * 0.03);
-    ctx.lineTo(w * 0.13, sy - h * 0.005);
-    ctx.lineTo(w * 0.13 + 9, sy - h * 0.03);
+    ctx.moveTo(adp, y3 - gw * 0.45);
+    ctx.lineTo(adp, y3 + gw * 0.4);
+    ctx.moveTo(adp - 6, y3 + gw * 0.26);
+    ctx.lineTo(adp, y3 + gw * 0.44);
+    ctx.lineTo(adp + 6, y3 + gw * 0.26);
     ctx.stroke();
-    ctx.fillStyle = '#fff8ec';
-    ctx.textAlign = 'left';
-    ctx.fillText('انزل تحت البوابة', w * 0.4, sy - h * 0.01);
+    label('انزل تحت البوابة', y3, Math.min(w * 0.043, 16));
 
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,248,236,.9)';
     ctx.font = '800 ' + Math.round(Math.min(w * 0.042, 16)) + 'px ' + F;
-    ctx.fillText('جسمك هو اللي بيحرّك الكلب', w / 2, h * 0.74);
+    ctx.fillText('جسمك هو اللي بيحرّك الكلب', w / 2, h * 0.83);
     ctx.restore();
   },
 
