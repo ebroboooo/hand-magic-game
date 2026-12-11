@@ -183,6 +183,12 @@ const G = {
   '\u2b07\ufe0f': { f: '#ffd23f', d: 'M12 21l-6.4-7.4h4.2V3h4.4v10.6h4.2z' },
   '\u2b06': { f: '#ffd23f', d: 'M12 3l6.4 7.4h-4.2V21H9.8V10.4H5.6z' },
   '\u2b07': { f: '#ffd23f', d: 'M12 21l-6.4-7.4h4.2V3h4.4v10.6h4.2z' },
+  '\u{1F57A}': { layers: [
+    { d: 'M12 3.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2z', s: '#ffd9b3', w: 2.6 },
+    { d: 'M12 9.2v5', s: '#39b6ff', w: 3 },
+    { d: 'M12 9.8L7 6.2M12 9.8l5-3.6', s: '#ffd9b3', w: 2.4 },
+    { d: 'M12 14.2l-3.8 6.4M12 14.2l3.8 6.4', s: '#2b2b6b', w: 3 }
+  ] },
   '\u{1F389}': { f: '#ff9f45', d: 'M4 20l3-8 5 5z', f2: '#ff4d8d', d2: 'M13 3.4l1.4 3.4 3.4 1.4-3.4 1.4L13 13l-1.4-3.4L8.2 8.2l3.4-1.4zM19 12l.9 2.1 2.1.9-2.1.9L19 18l-.9-2.1-2.1-.9 2.1-.9z' },
   '\u{1F642}': { f: '#ffd23f', d: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', f2: '#3a1d00', d2: 'M8.6 9.4a1.2 1.2 0 1 0 .01 0zM15.4 9.4a1.2 1.2 0 1 0 .01 0zM7.8 13.6h8.4c-.6 2.4-2.2 3.8-4.2 3.8s-3.6-1.4-4.2-3.8z' },
   '\u{1F463}': { f: '#ffe0b3', d: 'M7.4 4.6c1.6 0 2.6 1.4 2.6 3.4S9 12 7.4 12 4.8 10 4.8 8s1-3.4 2.6-3.4zM8 13.6c1.6 0 2.4 1.2 2.4 3s-.8 3.4-2.4 3.4-2.4-1.6-2.4-3.4.8-3 2.4-3z', f2: '#ffd9b3', d2: 'M16.6 7.4c1.6 0 2.6 1.4 2.6 3.4S18.2 15 16.6 15 14 13 14 10.8s1-3.4 2.6-3.4zM17.2 16.4c1.6 0 2.4 1.2 2.4 3s-.8 3.4-2.4 3.4-2.4-1.6-2.4-3.4.8-3 2.4-3z' },
@@ -254,12 +260,13 @@ export function drawEmoji(ctx, ch, x, y, size, opt = {}) {
     ctx.shadowOffsetY = 4;
   }
   if (!g) {
-    // not mapped yet: keep the old text rendering so a game's content does not
-    // turn into blank dots. The list of what is still unmapped is in the plan.
-    ctx.font = `${size}px ${EMOJI_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(ch, 0, 0);
+    // Nothing is allowed to fall back to the emoji font any more: on a phone
+    // without that glyph it draws as an empty box. An unmapped icon gets a plain
+    // drawn dot instead, so no text emoji can reach the screen.
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(2, size * 0.2), 0, TAU);
+    ctx.fillStyle = '#ffd23f';
+    ctx.fill();
     ctx.restore();
     return;
   }
