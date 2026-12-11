@@ -30,7 +30,6 @@ const INSTRUCTIONS = {
   star: 'لحق النجمة بإيدك وامسكها',
   draw: 'ارسم بصبعك في الهوا، واختار الأداة من الشريط اللي تحت',
   dance: 'قلّد الأفاتار: بص على الحركة اللي بيعملها واعملها بإيدك أو بجسمك',
-  duel: 'لاعبين على شاشة واحدة: انط فوق الصاروخ واتخبى من الإكس. أول واحد يوصل ١٠ يكسب'
 };
 const INSTRUCTION_MS = 5600;
 
@@ -64,7 +63,7 @@ const DIFFICULTY = {
     balloons: { hit: 1.25, every: 1.35 },
     star: { catch: 1.25, speed: 0.7 },
     count: { dwell: 1.35, max: 3 },
-    dance: { tolerance: 1.35, beats: 8 },
+    dance: { tolerance: 1.35, windowMs: 6000 },
     duel: { approach: 2.4, gap: 0.85, speed: 0.5 }
   },
   medium: {
@@ -75,7 +74,7 @@ const DIFFICULTY = {
     balloons: { hit: 1, every: 1 },
     star: { catch: 1, speed: 1 },
     count: { dwell: 1, max: 4 },
-    dance: { tolerance: 1, beats: 6 },
+    dance: { tolerance: 1, windowMs: 5000 },
     duel: { approach: 1.8, gap: 0.6, speed: 1 }
   },
   hard: {
@@ -86,7 +85,7 @@ const DIFFICULTY = {
     balloons: { hit: 0.8, every: 0.72 },
     star: { catch: 0.8, speed: 1.35 },
     count: { dwell: 0.7, max: 5 },
-    dance: { tolerance: 0.75, beats: 4 },
+    dance: { tolerance: 0.75, windowMs: 4000 },
     duel: { approach: 1.35, gap: 0.4, speed: 1.4 }
   }
 };
