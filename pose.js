@@ -10,7 +10,7 @@
 // The result was a label flickering between "up" and "down" and no real action.
 
 const JUMP_RISE = 0.16;    // shoulder rise, in torso heights
-const DUCK_DROP = 0.11;    // nose drop, in torso heights
+const DUCK_DROP = 0.09;    // body drop, in torso heights
 const CONFIRM_FRAMES = 2;  // frames in a row before an action counts
 const SMOOTH = 0.45;       // landmark smoothing per frame
 const CALM_BAND = 0.11;    // baseline only follows the body inside this band
@@ -77,7 +77,9 @@ export function createPoseTracker() {
     }
 
     const rise = (base.sh - sSh) / torso;
-    const drop = (sNose - base.nose) / torso;
+    // ducking drops the head and the shoulders, and on a phone one of the two
+    // is often noisy, so take whichever moved more
+    const drop = Math.max((sNose - base.nose) / torso, (sSh - base.sh) / torso);
 
     if (rise > JUMP_RISE) jumpFrames++; else jumpFrames = 0;
     if (drop > DUCK_DROP) duckFrames++; else duckFrames = 0;
