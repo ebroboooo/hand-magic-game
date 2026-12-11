@@ -161,6 +161,7 @@ export default {
     return {
       stars: looks >= 6 ? 3 : looks >= 3 ? 2 : 1,
       title: 'كانت مراية سحرية!',
+      coinBase: looks,
       big: '',
       unit: 'شوفت نفسك ' + looks + ' مرة',
       lines: [{ label: 'مرات', value: String(looks) }]
