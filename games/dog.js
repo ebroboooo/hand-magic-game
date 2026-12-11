@@ -84,7 +84,7 @@ function laneX(lane) {
 const KINDS = [
   { kind: 'crate', h: 0.62, w: 0.62, score: true },
   { kind: 'barrier', h: 0.5, w: 0.9, score: true },
-  { kind: 'bar', h: 1.55, w: 0.95, low: 0.95, score: true },
+  { kind: 'gate', h: 1.45, w: 0.95, gap: 1.05, score: true },
   { kind: 'block', h: 1.5, w: 0.92, score: true }
 ];
 
@@ -145,92 +145,191 @@ function dust(api, n, spread) {
   }
 }
 
+// One leg, hip -> knee -> paw, with the knee bending on the forward swing.
+function dogLeg(ctx, api, hx, hy, phase, len1, len2, width, col, paw) {
+  const swing = Math.sin(phase) * 0.55;
+  const bend = Math.max(0, Math.cos(phase)) * 0.75 + 0.08;
+  const kneeX = hx + Math.sin(swing) * len1;
+  const kneeY = hy + Math.cos(swing) * len1;
+  const shinA = swing - bend;
+  const footX = kneeX + Math.sin(shinA) * len2;
+  const footY = kneeY + Math.cos(shinA) * len2;
+  ctx.strokeStyle = col;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(hx, hy);
+  ctx.lineTo(kneeX, kneeY);
+  ctx.lineTo(footX, footY);
+  ctx.stroke();
+  if (paw) {
+    ctx.save();
+    ctx.translate(footX, footY);
+    ctx.rotate(-shinA * 0.6);
+    ctx.fillStyle = paw;
+    api.roundRect(ctx, -width * 0.75, -width * 0.3, width * 1.5, width * 0.75, width * 0.35);
+    ctx.fill();
+    ctx.restore();
+  }
+  return { x: footX, y: footY };
+}
+
 // The dog, drawn from behind at a given point and scale. Shared by the game and
 // the teach card so the icon is the same animal.
 function dogBody(ctx, api, x, y, s, st) {
-  const slide = st.slide || 0;
+  const slide = clamp(st.slide || 0, 0, 1);
   const air = !!st.air;
   const stumble = st.stumble || 0;
   const squash = st.squash || 0;
+  const prep = clamp(st.prep || 0, 0, 1);
   const ph = st.ph || 0;
-  const airStretch = air ? clamp((st.vy || 0) / 8, -0.35, 0.45) : 0;
+  const t = st.t || 0;
+  const look = st.lookTurn || 0;
+  const blink = !!st.blink;
+  const airStretch = air ? clamp((st.vy || 0) / 8, -0.4, 0.5) : 0;
 
   const fur = '#e8a34a';
   const furDark = '#c9822f';
   const cream = '#ffe0b3';
+  const ink = '#4a2b12';
 
   ctx.save();
   ctx.translate(x, y);
-  if (stumble > 0) ctx.rotate(Math.sin(st.t * 34) * 0.14 * stumble);
-  const sy = (1 - slide * 0.42) * (1 - squash * 0.18 + Math.max(0, airStretch) * 0.14);
-  const sx = (1 + slide * 0.18) * (1 + squash * 0.12 - Math.max(0, airStretch) * 0.1);
+  if (stumble > 0) ctx.rotate(Math.sin(t * 34) * 0.16 * stumble);
+
+  const bobY = air ? 0 : Math.sin(ph * 2) * s * 0.035;
+  ctx.translate(0, bobY);
+
+  const sy = (1 - slide * 0.5) * (1 - prep * 0.24) * (1 - squash * 0.2 + Math.max(0, airStretch) * 0.16);
+  const sx = (1 + slide * 0.24) * (1 + prep * 0.14) * (1 + squash * 0.14 - Math.max(0, airStretch) * 0.1);
   ctx.scale(sx, sy);
 
   const bodyW = s * 0.72;
   const bodyH = s * 0.6;
-  const bodyY = -bodyH - s * 0.18;
+  const bodyY = -bodyH - s * 0.2;
 
-  const swing = Math.sin(ph);
-  for (const side of [-1, 1]) {
-    const lift = air ? s * 0.1 : Math.max(0, swing * side) * s * 0.14;
-    const hx = side * bodyW * 0.28;
-    ctx.strokeStyle = furDark;
-    ctx.lineWidth = s * 0.15;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(hx, bodyY + bodyH * 0.82);
-    ctx.lineTo(hx + side * s * 0.04, -s * 0.02 - lift);
-    ctx.stroke();
+  if (slide > 0.25) {
+    ctx.save();
     ctx.strokeStyle = cream;
-    ctx.lineWidth = s * 0.12;
-    ctx.beginPath();
-    ctx.moveTo(hx + side * s * 0.04, -s * 0.02 - lift);
-    ctx.lineTo(hx + side * s * 0.09, s * 0.02 - lift);
-    ctx.stroke();
+    ctx.lineWidth = s * 0.13;
+    ctx.lineCap = 'round';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * s * 0.2, bodyY + bodyH * 0.7);
+      ctx.lineTo(side * s * 0.34, -s * 0.06);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = furDark;
+    ctx.lineWidth = s * 0.14;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * s * 0.22, bodyY + bodyH * 0.95);
+      ctx.lineTo(side * s * 0.06, -s * 0.04);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (air) {
+    dogLeg(ctx, api, -bodyW * 0.28, bodyY + bodyH * 0.8, -0.9, s * 0.3, s * 0.3, s * 0.15, furDark, cream);
+    dogLeg(ctx, api, bodyW * 0.28, bodyY + bodyH * 0.8, -1.5, s * 0.3, s * 0.3, s * 0.15, furDark, cream);
+  } else {
+    dogLeg(ctx, api, -bodyW * 0.28, bodyY + bodyH * 0.82, ph, s * 0.3, s * 0.3, s * 0.15, furDark, cream);
+    dogLeg(ctx, api, bodyW * 0.28, bodyY + bodyH * 0.82, ph + Math.PI, s * 0.3, s * 0.3, s * 0.15, furDark, cream);
   }
-
-  const wag = Math.sin(ph * 1.5) * s * 0.18;
-  ctx.strokeStyle = furDark;
-  ctx.lineWidth = s * 0.13;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(0, bodyY + bodyH * 0.3);
-  ctx.quadraticCurveTo(wag * 0.6, bodyY - s * 0.22, wag, bodyY - s * 0.5);
-  ctx.stroke();
 
   ctx.fillStyle = fur;
   api.roundRect(ctx, -bodyW / 2, bodyY, bodyW, bodyH, bodyH * 0.42);
   ctx.fill();
-  ctx.fillStyle = furDark;
-  api.roundRect(ctx, -bodyW * 0.16, bodyY + bodyH * 0.1, bodyW * 0.32, bodyH * 0.7, bodyH * 0.2);
+  // a lighter strip down the back, so the rump reads as fur and not a flat panel
+  ctx.fillStyle = 'rgba(255,224,179,.26)';
+  api.roundRect(ctx, -bodyW * 0.12, bodyY + bodyH * 0.16, bodyW * 0.24, bodyH * 0.6, bodyH * 0.16);
   ctx.fill();
 
-  for (const side of [-1, 1]) {
-    const px = side * bodyW * 0.42;
-    const py = bodyY + bodyH * 0.7 + Math.max(0, -swing * side) * s * 0.06;
-    ctx.fillStyle = cream;
-    api.roundRect(ctx, px - s * 0.07, py, s * 0.14, s * 0.14, s * 0.06);
-    ctx.fill();
+  // tail: out to the side of the rump, swinging with a wide wag
+  const wagA = Math.sin(ph * 1.7) * 0.3 + Math.sin(ph * 0.8) * 0.1;
+  ctx.save();
+  ctx.translate(bodyW * 0.3, bodyY + bodyH * 0.6);
+  ctx.rotate(-0.8 + wagA);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = furDark;
+  ctx.lineWidth = s * 0.13;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(s * 0.11, -s * 0.2, s * 0.06, -s * 0.36);
+  ctx.stroke();
+  ctx.strokeStyle = cream;
+  ctx.lineWidth = s * 0.11;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.07, -s * 0.28);
+  ctx.lineTo(s * 0.06, -s * 0.37);
+  ctx.stroke();
+  ctx.restore();
+
+  if (slide < 0.25) {
+    // front legs, mostly hidden under the chest: two short stubs that step
+    for (const side of [-1, 1]) {
+      const step = Math.sin(ph + (side > 0 ? Math.PI : 0) + 0.6);
+      const px = side * bodyW * 0.19;
+      const py = bodyY + bodyH * 0.96 + Math.max(0, step) * s * 0.05;
+      ctx.fillStyle = furDark;
+      api.roundRect(ctx, px - s * 0.05, py, s * 0.1, s * 0.17, s * 0.045);
+      ctx.fill();
+      ctx.fillStyle = cream;
+      api.roundRect(ctx, px - s * 0.055, py + s * 0.11, s * 0.11, s * 0.07, s * 0.035);
+      ctx.fill();
+    }
   }
 
   const headR = s * 0.28;
-  const headY = bodyY - headR * 0.55;
+  const headY = bodyY - headR * 0.55 + Math.sin(ph * 2 + 0.7) * s * 0.018;
+  ctx.save();
+  ctx.translate(0, headY);
+  if (look) ctx.rotate(look);
   ctx.fillStyle = fur;
-  api.roundRect(ctx, -headR, headY - headR, headR * 2, headR * 1.9, headR * 0.75);
+  api.roundRect(ctx, -headR, -headR, headR * 2, headR * 1.9, headR * 0.75);
   ctx.fill();
   for (const side of [-1, 1]) {
-    const flap = Math.sin(ph * 1.2 + (side > 0 ? 0.6 : 0)) * 0.3 + (air ? -0.35 : 0);
+    const flap = Math.sin(ph * 1.25 + (side > 0 ? Math.PI * 0.85 : 0)) * 0.32 + (air ? -0.4 : 0) + (slide > 0.25 ? side * 0.5 : 0);
     ctx.save();
-    ctx.translate(side * headR * 0.85, headY - headR * 0.75);
+    ctx.translate(side * headR * 0.85, -headR * 0.75);
     ctx.rotate(side * (0.35 + flap));
     ctx.fillStyle = furDark;
     api.roundRect(ctx, -headR * 0.26, 0, headR * 0.52, headR * 0.95, headR * 0.24);
     ctx.fill();
     ctx.restore();
   }
+  if (Math.abs(look) > 0.1) {
+    const ex = (look > 0 ? 1 : -1) * headR * 0.55;
+    ctx.fillStyle = ink;
+    if (blink) {
+      api.roundRect(ctx, ex - headR * 0.16, -headR * 0.42, headR * 0.32, headR * 0.09, headR * 0.04);
+      ctx.fill();
+    } else {
+      api.roundRect(ctx, ex - headR * 0.13, -headR * 0.52, headR * 0.26, headR * 0.3, headR * 0.13);
+      ctx.fill();
+      ctx.fillStyle = '#fff8ec';
+      api.roundRect(ctx, ex - headR * 0.05, -headR * 0.46, headR * 0.1, headR * 0.1, headR * 0.05);
+      ctx.fill();
+    }
+  }
   ctx.fillStyle = '#ff4d6d';
-  api.roundRect(ctx, -headR * 0.85, headY + headR * 0.55, headR * 1.7, headR * 0.32, headR * 0.14);
+  api.roundRect(ctx, -headR * 0.85, headR * 0.55, headR * 1.7, headR * 0.32, headR * 0.14);
   ctx.fill();
+  ctx.restore();
+
+  if (slide > 0.35) {
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.35 * slide) + ')';
+    ctx.lineWidth = Math.max(2, s * 0.05);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const ly = bodyY + bodyH * (0.25 + i * 0.28);
+      const len = s * (0.5 + i * 0.18);
+      ctx.beginPath();
+      ctx.moveTo(-bodyW * 0.6 - len * 0.4, ly);
+      ctx.lineTo(-bodyW * 0.6 - len, ly);
+      ctx.stroke();
+    }
+  }
 
   ctx.restore();
 }
@@ -253,8 +352,11 @@ function drawDog(ctx, api, t) {
     air: g.air,
     stumble: g.stumble,
     squash: g.squash,
+    prep: g.prep > 0 ? 1 : 0,
     vy: g.vy,
     ph: g.run * (g.air ? 5 : 12),
+    lookTurn: g.lookTurn || 0,
+    blink: !!g.blink,
     t
   });
 }
@@ -460,23 +562,79 @@ function drawObstacle(ctx, api, o) {
       ctx.stroke();
     }
     ctx.restore();
-  } else if (o.spec.kind === 'bar') {
-    // a gate: two legs and a bar to slide under
-    const legW = (nearR.x - nearL.x) * 0.12;
-    ctx.fillStyle = '#8d93a1';
+  } else if (o.spec.kind === 'gate') {
+    // slim side posts, an overhead beam with a slow spinning roller, and a clear
+    // open gap underneath so it reads as something to slide under
+    const postW = Math.max(2.5, Math.abs(nearR.x - nearL.x) * 0.09);
+    const gapH = o.spec.gap || 1.05;
+    const beamTop = proj(api, x, hTop, z);
+    const beamTL = proj(api, x - halfW, hTop, z);
+    const beamTR = proj(api, x + halfW, hTop, z);
+    const beamBL = proj(api, x - halfW, gapH, z);
+    const beamBR = proj(api, x + halfW, gapH, z);
+
+    ctx.fillStyle = '#c7d0da';
+    ctx.fillRect(nearL.x - postW * 0.5, beamTop.y, postW, nearL.y - beamTop.y);
+    ctx.fillRect(nearR.x - postW * 0.5, beamTop.y, postW, nearR.y - beamTop.y);
+
+    ctx.beginPath();
+    ctx.moveTo(beamTL.x, beamTL.y);
+    ctx.lineTo(beamTR.x, beamTR.y);
+    ctx.lineTo(beamBR.x, beamBR.y);
+    ctx.lineTo(beamBL.x, beamBL.y);
+    ctx.closePath();
+    const bg = ctx.createLinearGradient(0, beamTL.y, 0, beamBL.y);
+    bg.addColorStop(0, '#2fbf71');
+    bg.addColorStop(1, '#1f8f55');
+    ctx.fillStyle = bg;
     ctx.fill();
-    ctx.fillRect(nearL.x, nearTL.y, legW, nearL.y - nearTL.y);
-    ctx.fillRect(nearR.x - legW, nearTR.y, legW, nearR.y - nearTR.y);
-    const barTopY = nearTL.y;
-    const barH = Math.abs(nearL.y - nearTL.y) * 0.34;
-    const g2 = ctx.createLinearGradient(0, barTopY, 0, barTopY + barH);
-    g2.addColorStop(0, '#ff6b6b');
-    g2.addColorStop(1, '#c8394a');
-    ctx.fillStyle = g2;
-    ctx.fillRect(nearL.x, barTopY, nearR.x - nearL.x, barH);
-    ctx.strokeStyle = 'rgba(255,255,255,.55)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(nearL.x, barTopY, nearR.x - nearL.x, barH);
+
+    const faceH = Math.abs(beamBL.y - beamTL.y);
+    const rollH = faceH * 0.4;
+    const rollY = beamBL.y;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(beamTL.x, rollY, beamTR.x - beamTL.x, rollH);
+    ctx.clip();
+    ctx.fillStyle = '#7ef0d0';
+    ctx.fillRect(beamTL.x, rollY, beamTR.x - beamTL.x, rollH);
+    ctx.strokeStyle = '#1f8f55';
+    ctx.lineWidth = Math.max(2, rollH * 0.22);
+    const spin = ((api.now / 140) % 1) * (rollH * 1.6);
+    for (let sx2 = beamTL.x - rollH * 2; sx2 < beamTR.x + rollH * 2; sx2 += rollH * 1.1) {
+      ctx.beginPath();
+      ctx.moveTo(sx2 + spin, rollY);
+      ctx.lineTo(sx2 + spin - rollH * 0.7, rollY + rollH);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = 0.22 + 0.1 * Math.sin(api.now / 260);
+    ctx.fillStyle = '#7ef0d0';
+    ctx.beginPath();
+    ctx.ellipse((nearL.x + nearR.x) / 2, (nearL.y + nearR.y) / 2, Math.abs(nearR.x - nearL.x) * 0.42, Math.abs(nearR.y - nearL.y) * 0.3 + 3, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+
+    const arS = Math.max(3, Math.min(faceH * 0.19, Math.abs(beamTR.x - beamTL.x) * 0.1));
+    const arX = (beamTL.x + beamTR.x) / 2;
+    const arY = beamTL.y + faceH * 0.3;
+    ctx.fillStyle = '#f4fffb';
+    ctx.strokeStyle = '#1f8f55';
+    ctx.lineWidth = Math.max(1.5, arS * 0.2);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(arX, arY + arS * 1.5);
+    ctx.lineTo(arX - arS, arY + arS * 0.2);
+    ctx.lineTo(arX - arS * 0.4, arY + arS * 0.2);
+    ctx.lineTo(arX - arS * 0.4, arY - arS * 0.9);
+    ctx.lineTo(arX + arS * 0.4, arY - arS * 0.9);
+    ctx.lineTo(arX + arS * 0.4, arY + arS * 0.2);
+    ctx.lineTo(arX + arS, arY + arS * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   } else {
     // tall block, like a train carriage
     const g3 = ctx.createLinearGradient(0, nearTL.y, 0, nearL.y);
@@ -500,7 +658,7 @@ function drawObstacle(ctx, api, o) {
   ctx.lineTo(farTR.x, farTR.y);
   ctx.lineTo(farTL.x, farTL.y);
   ctx.closePath();
-  ctx.fillStyle = o.spec.kind === 'crate' ? '#e0a35a' : o.spec.kind === 'barrier' ? '#f0c95f' : '#6d7db3';
+  ctx.fillStyle = o.spec.kind === 'crate' ? '#e0a35a' : o.spec.kind === 'barrier' ? '#f0c95f' : o.spec.kind === 'gate' ? '#3ad08a' : '#c8394a';
   ctx.fill();
 
   // side face, gives the box its depth
@@ -512,6 +670,75 @@ function drawObstacle(ctx, api, o) {
   ctx.closePath();
   ctx.fillStyle = 'rgba(0,0,0,.18)';
   ctx.fill();
+}
+
+/* ---------------- early cues ---------------- */
+function arrowUp(ctx, x, y, s, col) {
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(x, y - s);
+  ctx.lineTo(x + s * 0.8, y);
+  ctx.lineTo(x + s * 0.32, y);
+  ctx.lineTo(x + s * 0.32, y + s * 1.1);
+  ctx.lineTo(x - s * 0.32, y + s * 1.1);
+  ctx.lineTo(x - s * 0.32, y);
+  ctx.lineTo(x - s * 0.8, y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function arrowDown(ctx, x, y, s, col) {
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(x, y + s);
+  ctx.lineTo(x + s * 0.8, y);
+  ctx.lineTo(x + s * 0.32, y);
+  ctx.lineTo(x + s * 0.32, y - s * 1.1);
+  ctx.lineTo(x - s * 0.32, y - s * 1.1);
+  ctx.lineTo(x - s * 0.32, y);
+  ctx.lineTo(x - s * 0.8, y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function chevron(ctx, x, y, s, dir, col) {
+  ctx.strokeStyle = col;
+  ctx.lineWidth = Math.max(3, s * 0.42);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let i = 0; i < 2; i++) {
+    const ox = x + dir * i * s * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(ox - dir * s * 0.4, y - s * 0.7);
+    ctx.lineTo(ox + dir * s * 0.4, y);
+    ctx.lineTo(ox - dir * s * 0.4, y + s * 0.7);
+    ctx.stroke();
+  }
+}
+
+function drawCue(ctx, api, o) {
+  const kind = o.spec.kind;
+  const top = proj(api, laneX(o.lane), o.h, o.z);
+  // the cue grows as the thing gets closer, so a far cue never covers a near one
+  const s = clamp(top.s * 0.22, 4, 30);
+  const near = clamp((FAR_Z - o.z) / 22, 0, 1);
+  ctx.save();
+  ctx.globalAlpha = 0.3 + 0.7 * near;
+  const cx = top.x;
+  const cy = top.y - s * 1.3;
+  if (kind === 'gate') {
+    arrowDown(ctx, cx, cy, s * 0.8, '#38e8ff');
+    if (o.z < 11) {
+      const rp = proj(api, laneX(o.lane), 0, o.z);
+      dogBody(ctx, api, rp.x, rp.y, clamp(rp.s * 0.24, 10, 30), { slide: 1, ph: 1.2, t: api.now / 1000 });
+    }
+  } else if (kind === 'block') {
+    chevron(ctx, cx - s * 0.85, cy, s * 0.8, -1, '#ffd23f');
+    chevron(ctx, cx + s * 0.85, cy, s * 0.8, 1, '#ffd23f');
+  } else {
+    arrowUp(ctx, cx, cy, s * 0.85, '#ffd23f');
+  }
+  ctx.restore();
 }
 
 /* ---------------- module ---------------- */
@@ -537,6 +764,13 @@ export default {
     g.slide = 0;
     g.stumble = 0;
     g.squash = 0;
+    g.squash2 = 0;
+    g.prep = 0;
+    g.lastStep = 0;
+    g.lookTurn = 0;
+    g.blink = false;
+    g.nextLook = 0;
+    g.blinkAt = 0;
     g.lane = 1;
     g.obstacles = [];
     g.dust = [];
@@ -592,12 +826,22 @@ export default {
         }
         g.dogX = lerp(g.dogX, laneX(g.lane), clamp(dt * 9, 0, 1));
       }
-      if (pose.action === 'jump' && !g.air && g.phase === 'play') startJump(api);
-      if (pose.action === 'duck' && g.phase === 'play') g.slide = Math.min(1, g.slide + dt * 7);
-      else g.slide = Math.max(0, g.slide - dt * 6);
+      if (pose.action === 'jump' && !g.air && g.prep <= 0 && g.dogY <= 0.01 && g.phase === 'play') g.prep = 0.1;
+      if (pose.action === 'duck' && g.phase === 'play') g.slide = Math.min(1, g.slide + dt * 11);
+      else g.slide = Math.max(0, g.slide - dt * 5);
     } else {
       if (api.now - g.seenAt > 1400) g.framing = 'none';
       g.slide = Math.max(0, g.slide - dt * 6);
+    }
+
+    // a small crouch first, so the leap has anticipation
+    if (g.prep > 0) {
+      g.prep -= dt;
+      if (g.prep <= 0 && !g.air && g.dogY <= 0.01) startJump(api);
+    }
+    if (g.squash2 > 0) {
+      g.squash2 -= dt;
+      if (g.squash2 <= 0) g.squash = 0.5;
     }
 
     if (g.air) {
@@ -609,6 +853,7 @@ export default {
         g.vy = 0;
         g.air = false;
         g.squash = 1;
+        g.squash2 = 0.13;
         dust(api, 9, 1.2);
         api.tone && api.tone(150, 0.07, 'sine', 0.09, 1);
       }
@@ -626,11 +871,24 @@ export default {
     g.run += dt;
     g.metres += sp * dt * 1.6;
 
-    // a puff of dust at the feet on every step while running
-    if (!g.air && g.dogY <= 0.01 && g.stumble <= 0 && api.now - (g.stepAt || 0) > 170) {
-      g.stepAt = api.now;
-      dust(api, 1, 0.5);
+    // a puff of dust on each footfall, not on a timer
+    const stepPhase = g.run * 12;
+    if (!g.air && g.slide < 0.3 && g.dogY <= 0.01 && g.stumble <= 0) {
+      const step = Math.floor(stepPhase / Math.PI);
+      if (step !== g.lastStep) {
+        g.lastStep = step;
+        dust(api, 1, 0.55);
+      }
     }
+
+    // a glance to the side now and then, with a blink, so it feels alive
+    if (api.now > g.nextLook) {
+      g.lookUntil = api.now + 720;
+      g.nextLook = api.now + rand(3200, 5600);
+      g.blinkAt = api.now + 500;
+    }
+    g.lookTurn = api.now < (g.lookUntil || 0) ? Math.sin(((g.lookUntil - api.now) / 720) * Math.PI) * 0.32 : 0;
+    g.blink = !!g.blinkAt && api.now > g.blinkAt && api.now < g.blinkAt + 130;
 
     for (let i = g.dust.length - 1; i >= 0; i--) {
       const d = g.dust[i];
@@ -652,7 +910,7 @@ export default {
         if (sameLane) {
           o.resolved = true;
           let clear = false;
-          if (o.spec.kind === 'bar') clear = g.slide > 0.45 && g.dogY < 0.25;
+          if (o.spec.kind === 'gate') clear = g.slide > 0.45 && g.dogY < 0.25;
           else if (o.spec.kind === 'block') clear = false;
           else clear = g.dogY > o.h * 0.85;
           if (clear) {
@@ -698,6 +956,16 @@ export default {
       if (o.z < NEAR_Z - 1 || o.z > FAR_Z + 8) continue;
       drawObstacle(ctx, api, o);
     }
+
+    // what to do with each obstacle, announced from far away: only the nearest
+    // thing in a lane gets a cue, so a far cue never lands on a near object
+    const cueFor = [null, null, null];
+    for (const o of sorted) {
+      if (o.z < DOG_Z + 2.2 || o.z > FAR_Z + 8) continue;
+      const cur = cueFor[o.lane];
+      if (!cur || o.z < cur.z) cueFor[o.lane] = o;
+    }
+    for (const o of cueFor) if (o) drawCue(ctx, api, o);
 
     // dust behind the dog
     for (const d of g.dust) {
