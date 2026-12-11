@@ -16,24 +16,24 @@
   <canvas id="stage"></canvas>
 
   <div id="hud">
-    <div class="pill" id="scoreBox"><span aria-hidden="true">⭐</span><span class="n" id="score">0</span></div>
-    <div class="pill" id="timeBox"><span aria-hidden="true">⏱️</span><span class="n" id="secs">60</span></div>
+    <div class="pill" id="scoreBox"><span aria-hidden="true" style="display:inline-flex"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.6 6.1 20.7l1.2-6.6L2.5 9.5l6.6-.9z" fill="#ffd23f"/></svg></span><span class="n" id="score">0</span></div>
+    <div class="pill" id="timeBox"><span aria-hidden="true" style="display:inline-flex"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="#fff8ec" stroke-width="2"/><path d="M12 7v5.4l3.4 2" stroke="#fff8ec" stroke-width="2" fill="none" stroke-linecap="round"/></svg></span><span class="n" id="secs">60</span></div>
     <div id="barWrap"><div id="bar"></div></div>
     <div id="tools"></div>
-    <button id="fsBtn" class="hudbtn" type="button" aria-label="ملء الشاشة">📺</button>
-    <button id="homeBtn" class="hudbtn" type="button" aria-label="رجوع للألعاب">🏠</button>
+    <button id="fsBtn" class="hudbtn" type="button" aria-label="ملء الشاشة"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#fff8ec" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="homeBtn" class="hudbtn" type="button" aria-label="رجوع للألعاب"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M3.5 11.2L12 4l8.5 7.2" fill="none" stroke="#fff8ec" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 10.4V20h12v-9.6" fill="none" stroke="#fff8ec" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 20v-5h4v5" fill="none" stroke="#fff8ec" stroke-width="2.2" stroke-linejoin="round"/></svg></button>
     <button id="recalBtn" class="hudbtn" type="button" aria-label="قيس جسمك تاني"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" fill="none" stroke="#fff8ec" stroke-width="2" stroke-linecap="round"/><path d="M12 7.6a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8z" fill="#7fc4f2"/><path d="M12 12.2c1.9 0 3.4 1.1 3.4 2.6v1.9H8.6v-1.9c0-1.5 1.5-2.6 3.4-2.6z" fill="#7fc4f2"/></svg></button>
     <button id="camBtn" class="hudbtn" type="button" aria-label="تبديل الكاميرا"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 8h3l1.6-2h6.8L17 8h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z" fill="#fff8ec"/><path d="M12 10.4a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6z" fill="#170b33"/><path d="M12 11.8a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8z" fill="#7fc4f2"/></svg></button>
   </div>
 
-  <div id="handHint"><div><span aria-hidden="true">🖐️</span><span id="hintText">ارفع إيدك قدام الكاميرا</span></div></div>
+  <div id="handHint"><div><span aria-hidden="true" style="display:inline-flex"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V11M11 11V5.5a1.5 1.5 0 0 1 3 0V11M14 11V7a1.5 1.5 0 0 1 3 0v6.5c0 3.6-2.2 6.5-5.5 6.5S6 17.6 6 14.6V12a1.4 1.4 0 0 1 2.8 0" fill="none" stroke="#ffd23f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span id="hintText">ارفع إيدك قدام الكاميرا</span></div></div>
 
   <section class="screen veil on" id="scr-intro">
-    <div class="big-emoji" aria-hidden="true">🖐️✨</div>
+    <div class="big-emoji" aria-hidden="true"><svg viewBox="0 0 32 32" width="92" height="92" aria-hidden="true"><path d="M12 17.5V9a2 2 0 0 1 4 0v6M16 15V7a2 2 0 0 1 4 0v8M20 15V9.5a2 2 0 0 1 4 0V18c0 5-3.1 9-7.6 9S8 23 8 18.6v-3.2a1.9 1.9 0 0 1 3.8 0" fill="none" stroke="#ffd23f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M25 5.5l1.3 2.7 2.7 1.3-2.7 1.3L25 13.5l-1.3-2.7L21 9.5l2.7-1.3z" fill="#39e0b0"/></svg></div>
     <h1>ألعاب <span class="pop">الحركة</span></h1>
     <p class="lead">تمانية ألعاب بتشتغل بحركة جسمك قدام الكاميرا</p>
-    <button class="play" id="btnStart" type="button">▶ يلا نلعب</button>
-    <p class="fsHint">📺 هتلعب على التلفزيون؟ دوس «ملء الشاشة» جوه اللعبة</p>
+    <button class="play" id="btnStart" type="button"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="vertical-align:-3px"><path d="M8 5.4v13.2L19 12z" fill="currentColor"/></svg> يلا نلعب</button>
+    <p class="fsHint"><span style="display:inline-flex"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#bfb2ea" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span> هتلعب على التلفزيون؟ دوس «ملء الشاشة» جوه اللعبة</p>
     <p class="privacy"><b>الكاميرا شغّالة جوّه الموبايل بس.</b><br>مفيش فيديو بيتسجّل، ومفيش صورة بتطلع من الجهاز.<br>مفيش إعلانات، ومفيش حساب، ومفيش بيانات بتتبعت لحد.</p>
   </section>
 
@@ -55,32 +55,32 @@
   </section>
 
   <section class="screen glass" id="scr-denied">
-    <div class="big-emoji" aria-hidden="true">📷</div>
+    <div class="big-emoji" aria-hidden="true"><svg viewBox="0 0 24 24" width="80" height="80" aria-hidden="true"><path d="M4 8h3l1.6-2h6.8L17 8h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z" fill="#fff8ec"/><path d="M12 10.4a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6z" fill="#170b33"/><path d="M12 11.8a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8z" fill="#7fc4f2"/></svg></div>
     <h1>محتاجين الكاميرا</h1>
     <p class="lead" id="deniedText">الألعاب بتشتغل بحركة جسمك، فمحتاجة تشوف الكاميرا.<br>
       دوس على علامة الكاميرا اللي في شريط المتصفح فوق، واختار <b>«سماح»</b>، وبعدين دوس «حاول تاني».</p>
-    <button class="play" id="btnRetryCam" type="button">🔄 حاول تاني</button>
+    <button class="play" id="btnRetryCam" type="button"><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" style="vertical-align:-4px"><path d="M19.6 12a7.6 7.6 0 1 1-2.3-5.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M20.4 3.6v5.2h-5.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg> حاول تاني</button>
     <p class="privacy">مفيش حاجة بتتسجّل. الصورة بتفضل على جهازك.</p>
   </section>
 
   <section class="screen glass" id="scr-error">
-    <div class="big-emoji" aria-hidden="true">🛠️</div>
+    <div class="big-emoji" aria-hidden="true"><svg viewBox="0 0 24 24" width="76" height="76" aria-hidden="true"><path d="M15.6 3.2a5.2 5.2 0 0 0-6.3 6.6L3.6 15.5a2 2 0 0 0 2.8 2.8l5.7-5.7a5.2 5.2 0 0 0 6.6-6.3l-3 3-2.9-.6-.6-2.9z" fill="#ffd23f"/></svg></div>
     <h1>مش قادرين نحمّل اللعبة</h1>
     <p class="lead" id="errText">اتأكد إن فيه إنترنت، وبعدين جرّب تاني.</p>
-    <button class="play" id="btnRetryLoad" type="button">🔄 حاول تاني</button>
+    <button class="play" id="btnRetryLoad" type="button"><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" style="vertical-align:-4px"><path d="M19.6 12a7.6 7.6 0 1 1-2.3-5.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M20.4 3.6v5.2h-5.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg> حاول تاني</button>
   </section>
 
   <section class="screen glass" id="scr-end">
-    <div class="stars" id="endStars" aria-hidden="true">⭐⭐⭐</div>
+    <div class="stars" id="endStars" aria-hidden="true"></div>
     <div class="endbadge" id="endBadge" style="display:none"></div>
     <h1 id="endTitle">خلص الوقت!</h1>
     <div class="score-big" id="endScore">0</div>
     <p class="lead" id="endUnit">نقطة</p>
     <div class="endstats" id="endStats"></div>
     <div class="endrow">
-      <button class="play" id="btnAgain" type="button">🔁 العب تاني</button>
-      <button class="ghost" id="btnPick" type="button">غيّر الشخصية</button>
-      <button class="ghost" id="btnMenu" type="button">🏠 الألعاب</button>
+      <button class="play" id="btnAgain" type="button"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M19.6 12a7.6 7.6 0 1 1-2.3-5.4" fill="none" stroke="#170b33" stroke-width="2.5" stroke-linecap="round"/><path d="M20.4 3.6v5.2h-5.2" fill="none" stroke="#170b33" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg> العب تاني</button>
+      <button class="ghost" id="btnPick" type="button"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3.2a3.2 3.2 0 1 1 0 6.4 3.2 3.2 0 0 1 0-6.4z" fill="#fff8ec"/><path d="M5.4 20.4c0-3.6 3-6.2 6.6-6.2s6.6 2.6 6.6 6.2z" fill="#fff8ec"/></svg> غيّر الشخصية</button>
+      <button class="ghost" id="btnMenu" type="button"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3.5 11.2L12 4l8.5 7.2" fill="none" stroke="#fff8ec" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 10.4V20h12v-9.6" fill="none" stroke="#fff8ec" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg> الألعاب</button>
     </div>
   </section>
 
