@@ -1,11 +1,26 @@
 import { burst, rand, clamp, TAU } from '../core.js';
 
+// اقفز واتفادى: four moves, and the shape always comes from the side that makes
+// the move obvious. A thing rising from the floor means jump, one falling from
+// the sky means duck, one flying in from the left means step right, one from the
+// right means step left. The arrow on the shape points the way to move, so the
+// hard level reads the same as the easy one, just faster.
+
 const DURATION = 60;
-const APPROACH = 1.8;    // seconds a hazard takes to travel in at full size
-const EXIT = 0.3;        // seconds it keeps travelling past the player
-const GAP = 0.5;         // seconds between hazards (shrinks a little over a round)
-const GRACE_MS = 140;    // the pose is read this long after arrival too
-const HIT_LINE = 0.84;   // fraction of the screen height where it reaches you
+const APPROACH = 1.8;    // seconds a shape takes to travel in at full size
+const EXIT = 0.32;       // seconds it keeps travelling past the child
+const GAP = 0.62;        // seconds between shapes
+const GRACE_MS = 150;    // the pose is read this long after arrival too
+const LEAN_BAND = 0.07;  // screen widths the body must move to count as a step
+
+// keyed by the move itself, so nothing can drift out of step with the arrow
+const KINDS = {
+  jump: { from: 'below', arrow: 'up', color: '#39e0b0', shapes: ['ball', 'fish', 'bubble'] },
+  duck: { from: 'above', arrow: 'down', color: '#ff9f45', shapes: ['rock', 'brick', 'bird'] },
+  right: { from: 'left', arrow: 'right', color: '#7fc4f2', shapes: ['car', 'ball', 'bee'] },
+  left: { from: 'right', arrow: 'left', color: '#c084fc', shapes: ['car', 'ball', 'bee'] }
+};
+const NEEDS = ['jump', 'duck', 'right', 'left'];
 
 const g = {
   obj: null,
@@ -18,19 +33,47 @@ const g = {
   lastAction: 'stand',
   seen: 0,
   framing: 'none',
-  history: []
+  history: [],
+  baseX: null,
+  lastNeed: '',
+  bag: {}
 };
 
 function knobs(api) {
   return (api.diff && api.diff.jump) || { approach: APPROACH, gap: GAP, speed: 1 };
 }
 
-function makeObject(api) {
-  const type = Math.random() < 0.55 ? 'rock' : 'bird';
+function pickNeed() {
+  // never the same move twice in a row, and every move gets its turn
+  const pool = NEEDS.filter((k) => k !== g.lastNeed);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function pickShape(need) {
+  // a bag per move, so the three shapes take turns instead of repeating
+  if (!g.bag[need] || !g.bag[need].length) {
+    const s = KINDS[need].shapes.slice();
+    for (let i = s.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = s[i]; s[i] = s[j]; s[j] = t;
+    }
+    g.bag[need] = s;
+  }
+  return g.bag[need].pop();
+}
+
+function makeObject(api, forceNeed) {
+  const need = forceNeed || pickNeed();
+  const kind = KINDS[need];
   const progress = Math.min(1, (api.elapsed || 0) / 45);
   const k = knobs(api);
+  g.lastNeed = need;
   return {
-    type,
+    need,
+    shape: pickShape(need),
+    from: kind.from,
+    arrow: kind.arrow,
+    color: kind.color,
     t: 0,
     speed: (1 + progress * 0.7) * (k.speed || 1),
     sway: rand(0, TAU),
@@ -44,32 +87,41 @@ function makeObject(api) {
   };
 }
 
-// where the hazard is on screen right now. t < 1 is the approach, 1..1+EXIT is
-// it travelling past the player before it despawns.
+// where the shape is on screen right now. t < 1 is the approach, 1..1+EXIT is it
+// travelling past the child before it goes.
 function place(o, api) {
   const w = api.w;
   const h = api.h;
   const a = Math.min(1, o.t);
   const e = clamp((o.t - 1) / EXIT, 0, 1);
-  const base = Math.max(56, h * 0.085);
-  if (o.type === 'rock') {
-    const y0 = -0.18 * h;
-    const y1 = HIT_LINE * h;
-    const y2 = 1.12 * h;
+  const base = Math.max(64, h * 0.085);
+  const size = base + base * 0.45 * a;
+  if (o.from === 'below') {
+    const y0 = h * 1.14;
+    const y1 = h * 0.80;
+    const y2 = h * 0.24;
     const y = a < 1 ? y0 + (y1 - y0) * a : y1 + (y2 - y1) * e;
-    const x = w / 2 + Math.sin(o.sway + a * 3) * w * 0.07;
-    return { x, y, size: base + base * 0.55 * a };
+    return { x: w / 2 + Math.sin(o.sway + a * 2.6) * w * 0.05, y, size };
   }
-  const x0 = w + w * 0.3;
+  if (o.from === 'above') {
+    const y0 = -h * 0.16;
+    const y1 = h * 0.34;
+    const y2 = h * 0.94;
+    const y = a < 1 ? y0 + (y1 - y0) * a : y1 + (y2 - y1) * e;
+    return { x: w / 2 + Math.sin(o.sway + a * 2.6) * w * 0.05, y, size };
+  }
+  if (o.from === 'left') {
+    const x0 = -w * 0.22;
+    const x1 = w * 0.5;
+    const x2 = w * 1.2;
+    const x = a < 1 ? x0 + (x1 - x0) * a : x1 + (x2 - x1) * e;
+    return { x, y: h * 0.56 + Math.sin(o.sway + a * 3.2) * h * 0.02, size };
+  }
+  const x0 = w * 1.22;
   const x1 = w * 0.5;
-  const x2 = -w * 0.35;
+  const x2 = -w * 0.2;
   const x = a < 1 ? x0 + (x1 - x0) * a : x1 + (x2 - x1) * e;
-  const y = h * 0.3 + Math.sin(o.sway + a * 4) * h * 0.035;
-  return { x, y, size: base * 0.9 + base * 0.3 * a };
-}
-
-function needFor(type) {
-  return type === 'rock' ? 'jump' : 'duck';
+  return { x, y: h * 0.56 + Math.sin(o.sway + a * 3.2) * h * 0.02, size };
 }
 
 function remember(now, action) {
@@ -78,12 +130,189 @@ function remember(now, action) {
   while (g.history.length && g.history[0].t < cutoff) g.history.shift();
 }
 
-// was the right pose held around the moment the hazard arrived?
+// was the right move held around the moment the shape arrived?
 function heldAround(need, from, to) {
   for (const h of g.history) {
     if (h.t >= from && h.t <= to && h.action === need) return true;
   }
   return false;
+}
+
+/* ---------------- the four arrows ----------------
+   One closed polygon per direction: the tip is at the far end in the direction
+   of the move, the shaft runs back from it. Drawn filled with a dark edge so it
+   reads on any shape colour, at any size. */
+function arrowPath(ctx, dir, cx, cy, len) {
+  const half = len / 2;
+  const head = len * 0.44;          // length of the head
+  const w = len * 0.3;              // half width of the head
+  const shaft = len * 0.16;         // half width of the shaft
+  ctx.beginPath();
+  if (dir === 'up' || dir === 'down') {
+    const s = dir === 'up' ? -1 : 1;         // where the tip points, in screen y
+    const tip = cy + s * half;
+    const base = cy + s * (half - head);
+    const tail = cy - s * half;
+    ctx.moveTo(cx, tip);
+    ctx.lineTo(cx - w, base);
+    ctx.lineTo(cx - shaft, base);
+    ctx.lineTo(cx - shaft, tail);
+    ctx.lineTo(cx + shaft, tail);
+    ctx.lineTo(cx + shaft, base);
+    ctx.lineTo(cx + w, base);
+  } else {
+    const s = dir === 'right' ? 1 : -1;      // where the tip points, in screen x
+    const tip = cx + s * half;
+    const base = cx + s * (half - head);
+    const tail = cx - s * half;
+    ctx.moveTo(tip, cy);
+    ctx.lineTo(base, cy - w);
+    ctx.lineTo(base, cy - shaft);
+    ctx.lineTo(tail, cy - shaft);
+    ctx.lineTo(tail, cy + shaft);
+    ctx.lineTo(base, cy + shaft);
+    ctx.lineTo(base, cy + w);
+  }
+  ctx.closePath();
+}
+
+function drawArrow(ctx, dir, x, y, size, color, weight) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  arrowPath(ctx, dir, x, y, size);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, (weight || 8) * 0.4);
+  ctx.strokeStyle = 'rgba(23,11,51,.9)';
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* ---------------- the shapes themselves ---------------- */
+function drawShape(ctx, shape, x, y, s, rot, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot || 0);
+  const r = s * 0.5;
+  ctx.shadowColor = 'rgba(0,0,0,.45)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 5;
+  if (shape === 'ball') {
+    const grd = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.15, 0, 0, r);
+    grd.addColorStop(0, '#fff8ec');
+    grd.addColorStop(0.45, color);
+    grd.addColorStop(1, 'rgba(23,11,51,.9)');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TAU);
+    ctx.fill();
+  } else if (shape === 'rock') {
+    ctx.fillStyle = '#9aa3b2';
+    ctx.beginPath();
+    const pts = 8;
+    for (let i = 0; i < pts; i++) {
+      const a = (i / pts) * TAU;
+      const rr = r * (0.78 + ((i * 37) % 10) / 30);
+      const px = Math.cos(a) * rr;
+      const py = Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.25)';
+    ctx.beginPath();
+    ctx.arc(-r * 0.28, -r * 0.3, r * 0.22, 0, TAU);
+    ctx.fill();
+  } else if (shape === 'brick') {
+    ctx.fillStyle = '#c9822f';
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(-r, -r * 0.8, r * 2, r * 1.6, r * 0.22) : ctx.rect(-r, -r * 0.8, r * 2, r * 1.6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(23,11,51,.35)';
+    ctx.lineWidth = Math.max(2, s * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(-r, 0); ctx.lineTo(r, 0);
+    ctx.moveTo(0, -r * 0.8); ctx.lineTo(0, 0);
+    ctx.moveTo(-r * 0.5, 0); ctx.lineTo(-r * 0.5, r * 0.8);
+    ctx.moveTo(r * 0.5, 0); ctx.lineTo(r * 0.5, r * 0.8);
+    ctx.stroke();
+  } else if (shape === 'bird') {
+    ctx.fillStyle = color;
+    const flap = Math.sin(performance.now() / 120) * 0.35;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-r, -r * (0.9 + flap), -r * 1.15, -r * 0.1);
+    ctx.quadraticCurveTo(-r * 0.5, -r * 0.1, 0, r * 0.35);
+    ctx.quadraticCurveTo(r * 0.5, -r * 0.1, r * 1.15, -r * 0.1);
+    ctx.quadraticCurveTo(r, -r * (0.9 + flap), 0, 0);
+    ctx.fill();
+    ctx.fillStyle = '#ffd23f';
+    ctx.beginPath();
+    ctx.moveTo(r * 0.1, -r * 0.05);
+    ctx.lineTo(r * 0.62, r * 0.05);
+    ctx.lineTo(r * 0.1, r * 0.22);
+    ctx.closePath();
+    ctx.fill();
+  } else if (shape === 'fish') {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r, r * 0.66, 0, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.9, 0);
+    ctx.lineTo(-r * 1.5, -r * 0.5);
+    ctx.lineTo(-r * 1.5, r * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#170b33';
+    ctx.beginPath();
+    ctx.arc(r * 0.5, -r * 0.14, r * 0.11, 0, TAU);
+    ctx.fill();
+  } else if (shape === 'bubble') {
+    ctx.fillStyle = 'rgba(127,196,242,.45)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2, s * 0.06);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.beginPath();
+    ctx.arc(-r * 0.3, -r * 0.34, r * 0.2, 0, TAU);
+    ctx.fill();
+  } else if (shape === 'car') {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(-r * 1.1, -r * 0.42, r * 2.2, r * 0.84, r * 0.24) : ctx.rect(-r * 1.1, -r * 0.42, r * 2.2, r * 0.84);
+    ctx.fill();
+    ctx.fillStyle = '#170b33';
+    ctx.beginPath();
+    ctx.arc(-r * 0.55, r * 0.44, r * 0.26, 0, TAU);
+    ctx.arc(r * 0.55, r * 0.44, r * 0.26, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,248,236,.85)';
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(-r * 0.42, -r * 0.34, r * 0.84, r * 0.34, r * 0.12) : ctx.rect(-r * 0.42, -r * 0.34, r * 0.84, r * 0.34);
+    ctx.fill();
+  } else if (shape === 'bee') {
+    ctx.fillStyle = '#ffd23f';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.95, r * 0.62, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#170b33';
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.ellipse(i * r * 0.42, 0, r * 0.1, r * 0.6, 0, 0, TAU);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,248,236,.7)';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.1, -r * 0.62, r * 0.42, r * 0.22, -0.4, 0, TAU);
+    ctx.ellipse(r * 0.28, -r * 0.6, r * 0.32, r * 0.18, 0.4, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function badge(ctx, api, text, color, y) {
@@ -105,6 +334,9 @@ function badge(ctx, api, text, color, y) {
   ctx.restore();
 }
 
+const MOVE_LABEL = { jump: 'نطيت', duck: 'اتخبيت', right: 'يمين', left: 'شمال', stand: 'واقف' };
+const MOVE_COLOR = { jump: '#39e0b0', duck: '#39b6ff', right: '#7fc4f2', left: '#c084fc', stand: '#fff8ec' };
+
 export default {
   id: 'jump',
   name: 'اقفز واتفادى',
@@ -113,7 +345,7 @@ export default {
   needs: 'pose',
   duration: DURATION,
   hint: 'ابعد خطوة لورا عشان نشوف جسمك كله',
-  instruction: 'ابعد خطوة لورا وخلي جسمك كله في الشاشة. انط لما الحجر ييجي، واتخبى لما الطير ييجي',
+  instruction: 'الشكل بييجي من الناحية اللي لازم تتحرك ناحيتها. طلع من تحت؟ انط لفوق. نزل من فوق؟ اتخبى. جه من الشمال؟ اتحرك يمين. جه من اليمين؟ اتحرك شمال. السهم اللي على الشكل بيقولك تروح فين',
 
   init(api) {
     g.obj = null;
@@ -126,12 +358,18 @@ export default {
     g.seen = 0;
     g.framing = 'none';
     g.history = [];
+    g.baseX = null;
+    g.lastNeed = '';
+    g.bag = {};
   },
 
   debug(api) {
     return {
       obj: g.obj ? {
-        type: g.obj.type,
+        need: g.obj.need,
+        shape: g.obj.shape,
+        from: g.obj.from,
+        arrow: g.obj.arrow,
         t: Math.round(g.obj.t * 1000) / 1000,
         x: Math.round(g.obj.x),
         y: Math.round(g.obj.y),
@@ -144,8 +382,20 @@ export default {
       action: g.lastAction,
       framing: g.framing,
       seenFrames: g.seen,
-      knobs: knobs(api)
+      knobs: knobs(api),
+      needs: NEEDS.slice(),
+      kinds: NEEDS.map((k) => ({ need: k, from: KINDS[k].from, arrow: KINDS[k].arrow, shapes: KINDS[k].shapes.slice() }))
     };
+  },
+
+  // a test can ask for a specific move instead of waiting for one
+  spawn(api, need) {
+    g.obj = makeObject(api, need);
+    const p = place(g.obj, api);
+    g.obj.x = p.x;
+    g.obj.y = p.y;
+    g.obj.size = p.size;
+    return g.obj.need;
   },
 
   update(dt, api) {
@@ -153,16 +403,28 @@ export default {
     if (g.shake > 0) g.shake = Math.max(0, g.shake - dt * 3);
 
     const pose = api.pose;
+    let action = 'stand';
     if (pose && pose.visible) {
       g.seen++;
-      g.lastAction = pose.action;
       g.framing = pose.framing || 'good';
+      if (pose.action === 'jump' || pose.action === 'duck') {
+        action = pose.action;
+        g.baseX = null;      // a jump or a duck is not a step: start the step reference again
+      } else if (pose.shoulder && api.w) {
+        const x = pose.shoulder.x / api.w;
+        if (g.baseX == null) g.baseX = x;
+        const dx = x - g.baseX;
+        if (dx > LEAN_BAND) action = 'right';
+        else if (dx < -LEAN_BAND) action = 'left';
+        else g.baseX += (x - g.baseX) * 0.005;  // drift with him, slowly, so a real step is never absorbed
+      }
     } else {
       g.seen = 0;
       g.framing = 'none';
-      g.lastAction = 'stand';
+      g.baseX = null;
     }
-    remember(api.now, g.lastAction);
+    g.lastAction = action;
+    remember(api.now, action);
 
     if (!g.obj) {
       if (api.now >= g.nextAt) {
@@ -182,26 +444,25 @@ export default {
     o.y = p.y;
     o.size = p.size;
 
-    // arrival: decide a little after the moment of arrival so a reaction at
-    // the exact moment still counts
+    // arrival: decide a little after the moment of arrival so a reaction at the
+    // exact moment still counts
     if (!o.arriveAt && o.t >= 1) {
       o.arriveAt = api.now;
       o.resolveAt = api.now + GRACE_MS;
     }
     if (o.arriveAt && !o.resolved && api.now >= o.resolveAt) {
       o.resolved = true;
-      const need = needFor(o.type);
-      const ok = heldAround(need, o.arriveAt - 60, o.arriveAt + GRACE_MS);
+      const ok = heldAround(o.need, o.arriveAt - 80, o.arriveAt + GRACE_MS);
       if (ok) {
         o.dodged = true;
         g.dodges++;
         api.add(1);
         api.success();
-        burst(api.w / 2, o.type === 'rock' ? api.h * 0.7 : api.h * 0.3, { count: 16, power: 1.1 });
+        burst(o.x, o.y, { count: 16, power: 1.1 });
       } else {
         g.missed++;
         g.flash = 1;
-        g.flashColor = o.type === 'rock' ? '#ff9f45' : '#ff4d8d';
+        g.flashColor = o.color;
         g.shake = 1;
         api.fail();
       }
@@ -229,61 +490,68 @@ export default {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    // ground band, so a rock reads as something falling toward the floor
-    const gy = h * HIT_LINE;
-    const gg = ctx.createLinearGradient(0, gy, 0, h);
-    gg.addColorStop(0, 'rgba(255,159,69,.0)');
-    gg.addColorStop(1, 'rgba(255,159,69,.35)');
-    ctx.fillStyle = gg;
-    ctx.fillRect(0, gy, w, h - gy);
-    ctx.strokeStyle = 'rgba(255,210,63,.55)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(0, gy);
-    ctx.lineTo(w, gy);
-    ctx.stroke();
-
     const o = g.obj;
+
+    // the side the shape comes from glows, so the origin reads before the shape
+    // arrives: floor for jump, sky for duck, left for right, right for left
+    if (o && o.t < 0.75) {
+      const a = 1 - clamp(o.t / 0.75, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = 0.25 + a * 0.55;
+      let grd;
+      if (o.from === 'below') {
+        grd = ctx.createLinearGradient(0, h, 0, h * 0.62);
+        grd.addColorStop(0, o.color);
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, h * 0.62, w, h * 0.38);
+      } else if (o.from === 'above') {
+        grd = ctx.createLinearGradient(0, 0, 0, h * 0.38);
+        grd.addColorStop(0, o.color);
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, w, h * 0.38);
+      } else if (o.from === 'left') {
+        grd = ctx.createLinearGradient(0, 0, w * 0.42, 0);
+        grd.addColorStop(0, o.color);
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, w * 0.42, h);
+      } else {
+        grd = ctx.createLinearGradient(w, 0, w * 0.58, 0);
+        grd.addColorStop(0, o.color);
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grd;
+        ctx.fillRect(w * 0.58, 0, w * 0.42, h);
+      }
+      ctx.restore();
+    }
+
     if (o) {
       const p = clamp(o.t, 0, 1);
-      const x = o.x;
-      const y = o.y;
-      const size = o.size;
-      const glyph = o.type === 'rock' ? '🪨' : '🦅';
-
-      // a soft shadow on the floor that grows as the rock gets close, so the
-      // approach reads as movement even when the emoji is small
-      if (o.type === 'rock') {
-        const near = clamp(p, 0, 1);
-        ctx.save();
-        ctx.globalAlpha = 0.12 + near * 0.25;
-        ctx.fillStyle = '#000';
-        ctx.beginPath();
-        ctx.ellipse(x, gy + 6, size * (0.25 + near * 0.35), size * 0.12, 0, 0, TAU);
-        ctx.fill();
-        ctx.restore();
-      }
+      const rot = o.from === 'left' || o.from === 'right' ? 0 : Math.sin(p * 6) * 0.08;
 
       ctx.save();
-      ctx.strokeStyle = `rgba(255,255,255,${0.2 + p * 0.5})`;
+      ctx.strokeStyle = `rgba(255,255,255,${0.2 + p * 0.45})`;
       ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.arc(x, y, size * 0.62, -Math.PI / 2, -Math.PI / 2 + TAU * p);
+      ctx.arc(o.x, o.y, o.size * 0.62, -Math.PI / 2, -Math.PI / 2 + TAU * p);
       ctx.stroke();
       ctx.restore();
 
-      api.emoji(ctx, glyph, x, y, size, {
-        rot: o.type === 'bird' ? Math.sin(p * 8) * 0.18 : Math.sin(p * 6) * 0.06,
-        glow: p > 0.8 ? 'rgba(255,77,141,.9)' : null,
-        blur: 26
-      });
+      drawShape(ctx, o.shape, o.x, o.y, o.size, rot, o.color);
 
-      if (p > 0.45) {
-        const a = clamp((p - 0.45) / 0.2, 0, 1) * (0.65 + Math.sin(api.now / 130) * 0.3);
-        ctx.globalAlpha = a;
-        api.emoji(ctx, o.type === 'rock' ? '⬆️' : '⬇️',
-          x, o.type === 'rock' ? y + size * 0.95 : y - size * 0.9, 62);
-        ctx.globalAlpha = 1;
+      // the arrow on the shape always says the move: bigger on the hard level,
+      // where it is the thing he reads
+      const hard = api.level === 'hard';
+      const arrowSize = o.size * (hard ? 0.92 : 0.74);
+      const weight = Math.max(6, o.size * (hard ? 0.14 : 0.11));
+      const alpha = clamp((o.t - 0.12) / 0.18, 0, 1);
+      if (alpha > 0) {
+        ctx.save();
+        ctx.globalAlpha = alpha * (hard ? 1 : 0.92);
+        drawArrow(ctx, o.arrow, o.x, o.y, arrowSize, '#fff8ec', weight);
+        ctx.restore();
       }
     }
 
@@ -311,16 +579,15 @@ export default {
 
     const act = g.lastAction;
     const bx = w / 2;
-    const by = h * 0.93;
+    const by = Math.max(150, h * 0.2);
     ctx.fillStyle = 'rgba(23,11,51,.7)';
-    api.roundRect(ctx, bx - 92, by - 30, 184, 60, 30);
+    api.roundRect(ctx, bx - 108, by - 30, 216, 60, 30);
     ctx.fill();
-    const label = act === 'jump' ? 'نطيت' : act === 'duck' ? 'اتخبيت' : 'واقف';
-    ctx.fillStyle = act === 'jump' ? '#39e0b0' : act === 'duck' ? '#39b6ff' : '#fff';
+    ctx.fillStyle = MOVE_COLOR[act] || '#fff8ec';
     ctx.font = '800 24px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, bx, by + 2);
+    ctx.fillText(MOVE_LABEL[act] || 'واقف', bx, by + 2);
 
     ctx.restore();
 
@@ -333,6 +600,7 @@ export default {
   cleanup() {
     g.obj = null;
     g.history = [];
+    g.baseX = null;
   },
 
   result(score) {
