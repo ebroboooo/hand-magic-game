@@ -106,7 +106,7 @@ function buildLevelBar() {
   bar.id = 'levelBar';
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', 'مستوى الصعوبة');
-  bar.style.cssText = 'display:flex;gap:8px;justify-content:center;margin:0 auto 14px;padding:6px;border-radius:999px;background:rgba(23,11,51,.62);width:max-content;position:relative;z-index:3';
+  bar.style.cssText = 'display:flex;gap:8px;justify-content:center;margin:10px auto 18px;padding:6px;border-radius:999px;background:rgba(23,11,51,.62);width:max-content;max-width:94vw;position:relative;z-index:3;box-shadow:0 6px 18px rgba(0,0,0,.28)';
   LEVELS.forEach((id) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -505,6 +505,7 @@ function buildMenu() {
 function openMenu() {
   if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
   S.game = null;
+  ctx.clearRect(0, 0, S.w, S.h);
   S.phase = 'menu';
   hudOn(false);
   api.setTools(null);
@@ -653,7 +654,7 @@ function wrapLines(ctx, text, maxW) {
 }
 
 function drawInstruction(ctx) {
-  if (!S.game) return;
+  if (S.phase !== 'playing' || !S.game) return;
   const text = S.game.instruction || INSTRUCTIONS[S.game.id];
   if (!text) return;
   const age = S.elapsed * 1000;
@@ -757,7 +758,10 @@ function loop(ts) {
     }
 
     if (S.duration > 0 && S.timeLeft <= 0) endGame();
-  } else if (S.phase === 'menu' || S.phase === 'ended') {
+  } else if (S.phase === 'menu') {
+    ctx.clearRect(0, 0, S.w, S.h);
+    core.updateParts(dt);
+  } else if (S.phase === 'ended') {
     core.updateParts(dt);
   } else {
     core.updateParts(dt);
