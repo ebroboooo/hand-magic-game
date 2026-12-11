@@ -325,6 +325,7 @@ export default {
     return {
       stars: points >= 400 ? 3 : points >= 150 ? 2 : 1,
       title: 'رسمة حلوة!',
+      coinBase: points,
       big: String(strokes),
       unit: 'خط رسمتهم',
       lines: [
