@@ -713,6 +713,28 @@ function endGame() {
   $('endScore').style.display = res.big === '' ? 'none' : '';
   $('endUnit').textContent = res.unit || '';
   if (res.emoji) $('endStars').textContent = res.emoji;
+  const badge = $('endBadge');
+  if (badge) {
+    badge.textContent = res.badge || '';
+    badge.style.display = res.badge ? '' : 'none';
+  }
+  const stats = $('endStats');
+  if (stats) {
+    stats.innerHTML = '';
+    (res.lines || []).forEach((ln) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const k = document.createElement('span');
+      k.textContent = ln.label;
+      const v = document.createElement('b');
+      v.textContent = ln.value;
+      row.appendChild(k);
+      row.appendChild(v);
+      stats.appendChild(row);
+    });
+  }
+  const pb = $('btnPick');
+  if (pb) pb.style.display = g && g.hasChars ? '' : 'none';
   show('scr-end');
 }
 
@@ -870,7 +892,7 @@ function loop(ts) {
     const missing = S.game.needs === 'pose'
       ? !(S.pose && S.pose.visible)
       : !S.primary;
-    const showHint = missing && now - S.startAt > 2200;
+    const showHint = missing && !S.game.quietHint && now - S.startAt > 2200;
     if (showHint !== S.hintOn) {
       S.hintOn = showHint;
       $('handHint').classList.toggle('on', showHint);
@@ -908,6 +930,19 @@ $('fsBtn').addEventListener('click', goFullscreen);
 $('homeBtn').addEventListener('click', openMenu);
 $('camBtn').addEventListener('click', () => switchCamera());
 $('recalBtn').addEventListener('click', () => { if (S.game && S.game.recalibrate) S.game.recalibrate(api); });
+$('btnPick').addEventListener('click', () => {
+  if (!S.game) return;
+  S.game.pickOnStart = true;
+  startGame(S.game);
+});
+// a game can take taps on the stage (the character picker does)
+canvas.addEventListener('pointerdown', (e) => {
+  if (!S.game || !S.game.tap) return;
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) * (S.w / (r.width || 1));
+  const y = (e.clientY - r.top) * (S.h / (r.height || 1));
+  try { S.game.tap(x, y, api); } catch (err) { if (TEST) console.error(err); }
+});
 $('camBtn').style.insetInlineStart = '76px';
 applyCamMode();
 
