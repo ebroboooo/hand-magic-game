@@ -1,21 +1,31 @@
-import { burst, rand, clamp, TAU } from '../core.js';
+import { burst, clamp, TAU } from '../core.js';
 
 const FONT = '"Noto Naskh Arabic","SF Arabic","Geeza Pro","Noto Sans Arabic",Tahoma,serif';
 const LETTERS = ['ا', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش',
   'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي'];
 const DURATION = 60;
-const TARGET_DOTS = 34;
-const TOUCH_R = 36;
+const TARGET_DOTS = 24;   // fewer, bigger dots read as a path on a phone screen
+const SMOOTH_N = 5;       // frames of fingertip smoothing
+const DWELL_MS = 480;     // hold near the next dot this long and it is taken
+const FORGET_HAND_MS = 320;
 
 const cache = new Map();
 const g = {
   queue: [],
   letter: null,
   dots: [],
-  lit: 0,
+  dotsEntry: null,        // which letter g.dots belongs to, so lit flags are only
+  lit: 0,                 // carried across a re-layout of the SAME letter
   box: { x: 0, y: 0, w: 0, h: 0 },
   done: false,
-  doneAt: 0
+  doneAt: 0,
+  smooth: [],
+  tip: null,
+  path: [],
+  hint: null,
+  lastHandAt: 0,
+  hitR: 0,
+  dwellR: 0
 };
 
 function buildLetter(ch) {
@@ -26,7 +36,7 @@ function buildLetter(ch) {
   cv.height = S;
   const c = cv.getContext('2d', { willReadFrequently: true });
   c.clearRect(0, 0, S, S);
-  c.fillStyle = '#000';
+  c.fillStyle = '#eafff7';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
 
@@ -44,18 +54,66 @@ function buildLetter(ch) {
   c.fillText(ch, S / 2, S / 2);
 
   const data = c.getImageData(0, 0, S, S).data;
-  const filled = [];
+  const inside = new Uint8Array(S * S);
   let minX = S, minY = S, maxX = 0, maxY = 0;
-  for (let y = 0; y < S; y += 3) {
-    for (let x = 0; x < S; x += 3) {
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
       if (data[(y * S + x) * 4 + 3] > 140) {
-        filled.push({ x, y });
+        inside[y * S + x] = 1;
         if (x < minX) minX = x;
         if (y < minY) minY = y;
         if (x > maxX) maxX = x;
         if (y > maxY) maxY = y;
       }
     }
+  }
+
+  // distance from every inside pixel to the edge (chamfer 3-4): the deepest
+  // pixels sit on the middle of the stroke, which is the line a child traces
+  const INF = 1e9;
+  const dist = new Float32Array(S * S);
+  for (let i = 0; i < dist.length; i++) dist[i] = inside[i] ? INF : 0;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = y * S + x;
+      if (!inside[i]) continue;
+      let v = dist[i];
+      if (x > 0) v = Math.min(v, dist[i - 1] + 1);
+      if (y > 0) v = Math.min(v, dist[i - S] + 1);
+      if (x > 0 && y > 0) v = Math.min(v, dist[i - S - 1] + 1.4142);
+      if (x < S - 1 && y > 0) v = Math.min(v, dist[i - S + 1] + 1.4142);
+      dist[i] = v;
+    }
+  }
+  for (let y = S - 1; y >= 0; y--) {
+    for (let x = S - 1; x >= 0; x--) {
+      const i = y * S + x;
+      if (!inside[i]) continue;
+      let v = dist[i];
+      if (x < S - 1) v = Math.min(v, dist[i + 1] + 1);
+      if (y < S - 1) v = Math.min(v, dist[i + S] + 1);
+      if (x < S - 1 && y < S - 1) v = Math.min(v, dist[i + S + 1] + 1.4142);
+      if (x > 0 && y < S - 1) v = Math.min(v, dist[i + S - 1] + 1.4142);
+      dist[i] = v;
+    }
+  }
+  let maxDist = 0;
+  for (let y = 0; y < S; y += 3) {
+    for (let x = 0; x < S; x += 3) {
+      if (inside[y * S + x] && dist[y * S + x] > maxDist) maxDist = dist[y * S + x];
+    }
+  }
+  let filled = [];
+  for (const keep of [0.62, 0.5, 0.38, 0.25, 0]) {
+    filled = [];
+    const floor = maxDist * keep;
+    for (let y = 0; y < S; y += 3) {
+      for (let x = 0; x < S; x += 3) {
+        const i = y * S + x;
+        if (inside[i] && dist[i] >= floor) filled.push({ x, y });
+      }
+    }
+    if (filled.length >= TARGET_DOTS * 3) break;
   }
   if (!filled.length) {
     filled.push({ x: S / 2, y: S / 2 });
@@ -103,6 +161,15 @@ function buildLetter(ch) {
   return entry;
 }
 
+// A finger is not a mouse: sizes come from the screen, not from a pixel constant.
+// hit   - how close the fingertip has to be for a dot to be taken straight away
+// dwell - a wider ring where holding still for DWELL_MS also takes the dot
+function radii(api) {
+  const m = Math.min(api.w || 1, api.h || 1);
+  const hit = clamp(m * 0.13, 58, 170);
+  return { hit, dwell: hit * 1.45, dot: clamp(m * 0.03, 11, 22) };
+}
+
 function fitBox(api) {
   const entry = g.letter;
   if (!entry) return;
@@ -115,14 +182,32 @@ function fitBox(api) {
   // keep very thin letters readable
   bw = Math.max(bw, 60);
   g.box = { x: api.w / 2 - bw / 2, y: api.h * 0.44 - bh / 2, w: bw, h: bh };
-  const prev = g.dots;
+  // only the same letter keeps its lit dots (a resize mid-letter); a new letter
+  // always starts dark, otherwise it would be born already finished
+  const keep = g.dotsEntry === entry && g.dots.length === entry.dots.length ? g.dots : null;
   g.dots = entry.dots.map((d, i) => ({
     x: g.box.x + d.u * g.box.w,
     y: g.box.y + d.v * g.box.h,
-    lit: prev.length === entry.dots.length ? !!prev[i].lit : false,
-    pulse: prev.length === entry.dots.length ? prev[i].pulse : Math.random() * TAU
+    lit: keep ? !!keep[i].lit : false,
+    pulse: keep ? keep[i].pulse : Math.random() * TAU,
+    dwell: 0
   }));
+  g.dotsEntry = entry;
   g.lit = g.dots.filter((d) => d.lit).length;
+  if (!g.hint || g.hint.lit || !g.dots.includes(g.hint)) {
+    // before the hand arrives, point at the dot nearest the bottom of the shape
+    let best = null;
+    let bd = Infinity;
+    for (const d of g.dots) {
+      if (d.lit) continue;
+      const dd = Math.hypot(d.x - (g.box.x + g.box.w / 2), d.y - (g.box.y + g.box.h));
+      if (dd < bd) { bd = dd; best = d; }
+    }
+    g.hint = best;
+  }
+  const R = radii(api);
+  g.hitR = R.hit;
+  g.dwellR = R.dwell;
 }
 
 function nextLetter(api) {
@@ -132,7 +217,19 @@ function nextLetter(api) {
   const ch = g.queue.pop();
   g.letter = buildLetter(ch);
   g.done = false;
+  g.path = [];
+  g.hint = null;
   fitBox(api);
+}
+
+function take(d, api) {
+  if (d.lit) return;
+  d.lit = true;
+  d.dwell = 0;
+  g.lit++;
+  g.path.push({ x: d.x, y: d.y });
+  api.tone(500 + g.lit * 14, 0.1, 'sine', 0.14, 1.5);
+  api.sparkle(d.x, d.y, { count: 3 });
 }
 
 export default {
@@ -146,6 +243,11 @@ export default {
 
   init(api) {
     g.queue = LETTERS.slice().sort(() => Math.random() - 0.5);
+    g.smooth = [];
+    g.path = [];
+    g.tip = null;
+    g.hint = null;
+    g.dotsEntry = null;
     nextLetter(api);
   },
 
@@ -158,6 +260,10 @@ export default {
       total: g.dots.length,
       done: g.done,
       box: g.box,
+      tip: g.tip ? { x: Math.round(g.tip.x), y: Math.round(g.tip.y) } : null,
+      next: g.hint ? g.dots.indexOf(g.hint) : -1,
+      hitRadius: Math.round(g.hitR),
+      dwellRadius: Math.round(g.dwellR),
       dots: g.dots.map((d) => ({ x: Math.round(d.x), y: Math.round(d.y), lit: d.lit }))
     };
   },
@@ -169,15 +275,60 @@ export default {
       return;
     }
     const hand = api.hand;
-    if (!hand) return;
+    if (!hand) {
+      if (g.smooth.length && api.now - g.lastHandAt > FORGET_HAND_MS) {
+        g.smooth.length = 0;
+        g.tip = null;
+      }
+      return;
+    }
+    g.lastHandAt = api.now;
+
+    // small moving average so hand tremor does not throw the aim off
+    g.smooth.push({ x: hand.x, y: hand.y });
+    if (g.smooth.length > SMOOTH_N) g.smooth.shift();
+    let sx = 0, sy = 0;
+    for (const p of g.smooth) { sx += p.x; sy += p.y; }
+    const tip = { x: sx / g.smooth.length, y: sy / g.smooth.length };
+    g.tip = tip;
+
+    const R = radii(api);
+    g.hitR = R.hit;
+    g.dwellR = R.dwell;
+
+    // the highlighted dot is simply the nearest one still open, so the child can
+    // start anywhere and always be shown where to go next
+    let near = null;
+    let nearD = Infinity;
     for (const d of g.dots) {
-      if (!d.lit && Math.hypot(hand.x - d.x, hand.y - d.y) < TOUCH_R) {
-        d.lit = true;
-        g.lit++;
-        api.tone(500 + g.lit * 12, 0.1, 'sine', 0.14, 1.5);
-        api.sparkle(d.x, d.y, { count: 3 });
+      if (d.lit) continue;
+      const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
+      if (dist < nearD) { nearD = dist; near = d; }
+    }
+    g.hint = near;
+
+    for (const d of g.dots) {
+      if (d.lit) continue;
+      const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
+      if (dist <= R.hit) { take(d, api); continue; }
+      if (d === near && dist <= R.dwell) {
+        d.dwell += dt;
+        if (d.dwell * 1000 >= DWELL_MS) take(d, api);
+      } else {
+        d.dwell = 0;
       }
     }
+
+    if (!g.hint || g.hint.lit) {
+      g.hint = null;
+      let hd = Infinity;
+      for (const d of g.dots) {
+        if (d.lit) continue;
+        const dd = Math.hypot(tip.x - d.x, tip.y - d.y);
+        if (dd < hd) { hd = dd; g.hint = d; }
+      }
+    }
+
     if (g.lit >= Math.ceil(g.dots.length * 0.9)) {
       g.done = true;
       g.doneAt = api.now;
@@ -190,6 +341,9 @@ export default {
   draw(ctx, api) {
     const w = api.w;
     const h = api.h;
+    const R = radii(api);
+    g.hitR = R.hit;
+    g.dwellR = R.dwell;
     const vig = ctx.createRadialGradient(w / 2, h * 0.42, Math.min(w, h) * 0.2, w / 2, h * 0.42, Math.max(w, h) * 0.8);
     vig.addColorStop(0, 'rgba(23,11,51,.55)');
     vig.addColorStop(1, 'rgba(23,11,51,.82)');
@@ -200,8 +354,22 @@ export default {
     if (e) {
       // faint glyph behind the dots so the shape still reads
       ctx.save();
-      ctx.globalAlpha = 0.2;
+      ctx.globalAlpha = 0.16;
       ctx.drawImage(e.canvas, e.src.x, e.src.y, e.src.w, e.src.h, g.box.x, g.box.y, g.box.w, g.box.h);
+      ctx.restore();
+    }
+
+    // the trail the child has already drawn
+    if (g.path.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(57,224,176,.55)';
+      ctx.lineWidth = Math.max(8, R.dot * 0.9);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(g.path[0].x, g.path[0].y);
+      for (let i = 1; i < g.path.length; i++) ctx.lineTo(g.path[i].x, g.path[i].y);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -211,21 +379,61 @@ export default {
         ctx.shadowColor = 'rgba(57,224,176,.9)';
         ctx.shadowBlur = 18;
         ctx.beginPath();
-        ctx.arc(d.x, d.y, 12, 0, TAU);
+        ctx.arc(d.x, d.y, R.dot, 0, TAU);
         ctx.fill();
         ctx.shadowBlur = 0;
-      } else {
-        const p = 1 + Math.sin(d.pulse) * 0.12;
-        ctx.fillStyle = 'rgba(255,255,255,.9)';
+      } else if (d === g.hint) {
+        // next dot: bigger, glowing, with a halo so it is obvious where to go
+        const p = 1 + Math.sin(d.pulse * 1.6) * 0.1;
+        const gr = R.dot * 2.7 * p;
+        const halo = ctx.createRadialGradient(d.x, d.y, R.dot * 0.4, d.x, d.y, gr);
+        halo.addColorStop(0, 'rgba(255,210,63,.8)');
+        halo.addColorStop(0.55, 'rgba(255,210,63,.35)');
+        halo.addColorStop(1, 'rgba(255,210,63,0)');
+        ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(d.x, d.y, 11 * p, 0, TAU);
+        ctx.arc(d.x, d.y, gr, 0, TAU);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255,210,63,.75)';
+        ctx.fillStyle = '#fff8ec';
+        ctx.shadowColor = 'rgba(255,210,63,.95)';
+        ctx.shadowBlur = 22;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, R.dot * 1.35, 0, TAU);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#ffd23f';
+        ctx.lineWidth = Math.max(5, R.dot * 0.45);
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, R.dot * 2.0, 0, TAU);
+        ctx.stroke();
+        if (d.dwell > 0) {
+          api.ring(ctx, d.x, d.y, R.dot * 2.4, d.dwell / (DWELL_MS / 1000), '#ffd23f', Math.max(4, R.dot * 0.3));
+        }
+      } else {
+        const p = 1 + Math.sin(d.pulse) * 0.1;
+        ctx.fillStyle = 'rgba(255,255,255,.85)';
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, R.dot * 0.85 * p, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,.35)';
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(d.x, d.y, 16 * p, 0, TAU);
+        ctx.arc(d.x, d.y, R.dot * 1.25 * p, 0, TAU);
         ctx.stroke();
       }
+    }
+
+    // guide line from the fingertip to the dot it wants next
+    if (g.hint && g.tip && !g.done) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,210,63,.35)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([9, 11]);
+      ctx.beginPath();
+      ctx.moveTo(g.tip.x, g.tip.y);
+      ctx.lineTo(g.hint.x, g.hint.y);
+      ctx.stroke();
+      ctx.restore();
     }
 
     const total = Math.max(1, g.dots.length);
@@ -247,12 +455,18 @@ export default {
       ctx.globalAlpha = 1;
     }
 
-    if (api.hand) api.cursor(ctx, api.hand.x, api.hand.y, '#39e0b0');
+    if (g.tip && api.hand) api.cursor(ctx, g.tip.x, g.tip.y, '#39e0b0');
   },
 
   cleanup() {
     g.dots = [];
+    g.dotsEntry = null;
     g.letter = null;
+    g.path = [];
+    g.hint = null;
+    g.smooth = [];
+    g.tip = null;
+    g.lit = 0;
   },
 
   result(score) {
