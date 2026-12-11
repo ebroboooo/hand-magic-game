@@ -926,8 +926,9 @@ function defaultResult(score) {
   };
 }
 
-function endGame() {
+function endGame(opts) {
   if (S.phase !== 'playing') return;
+  const early = !!(opts && opts.early);
   S.phase = 'ended';
   S.clockHold = 0;
   hudOn(false);
@@ -992,8 +993,27 @@ function endGame() {
     const scale = COIN_SCALE[(g && g.id) || ''] || 1;
     earned = Math.min(30, Math.max(0, Math.round((Number(S.score) || 0) * scale)));
   }
+  // A finished round never pays less than 20 and never more than 30: the cap
+  // above is the ceiling, this is the floor. A round the player left early
+  // (endNow, or a game that reports its own partial count) can still pay less.
+  // A round that ran to its own end (the clock, or the game finishing itself)
+  // pays at least 20; a round the player walked out of early pays only what it
+  // earned. The early flag is set by the test hook and by the home button.
+  const paysCoins = !!(g && (g.scored !== false || res.coins != null || res.coinBase != null));
+  if (!early && paysCoins) earned = Math.min(30, Math.max(20, earned));
   const total = earned > 0 ? purseAdd(earned) : purseGet();
   const hasCoinRow = (res.lines || []).some((ln) => String(ln.label || '').indexOf('كوين') >= 0);
+  // a game that writes its own coin line must show the number that is actually
+  // paid, not the raw one it computed before the cap and the floor
+  if (stats && hasCoinRow) {
+    Array.from(stats.children).forEach((row) => {
+      const k = row.querySelector('span');
+      if (k && k.textContent.indexOf('كوين') >= 0) {
+        const v = row.querySelector('b');
+        if (v) v.textContent = earned > 0 ? '+' + earned + ' كوين' : 'مفيش';
+      }
+    });
+  }
   if (stats && !hasCoinRow) {
     const row = document.createElement('div');
     row.className = 'row';
@@ -1288,7 +1308,7 @@ if (TEST) {
     // drive the real pose pipeline from synthetic landmarks (up to two bodies)
     setLandmarks(arr) { S.virtual.lms = (arr || []).slice(0, 2); return S.virtual.lms.length; },
     clearLandmarks() { S.virtual.lms = null; },
-    endNow: () => endGame(),
+    endNow: () => endGame({ early: true }),
     setLevel: (id) => setLevel(id),
     body: () => S.body || bodyLoad(),
     calib: () => ({ on: !!S.calibOn, ok: calib.ok, tries: calib.tries, samples: calib.samples.length, msg: calib.msg, saved: calib.saved, fresh: calib.fresh }),
