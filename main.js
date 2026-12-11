@@ -30,6 +30,108 @@ const INSTRUCTIONS = {
 };
 const INSTRUCTION_MS = 5600;
 
+// One table of numbers per level. Every game reads its own slice through
+// api.diff, so a level change reaches all of them and stays in one place.
+// Multipliers are relative to the medium values the games already use.
+const DIFFICULTY = {
+  easy: {
+    label: 'سهل',
+    jump: { approach: 2.4, gap: 0.75, speed: 0.5 },
+    letters: { radius: 1.3, dwell: 1.4 },
+    fruit: { hit: 1.25, every: 1.35, speed: 0.75 },
+    balloons: { hit: 1.25, every: 1.35 },
+    star: { catch: 1.25, speed: 0.7 },
+    count: { dwell: 1.35, max: 3 }
+  },
+  medium: {
+    label: 'متوسط',
+    jump: { approach: 1.8, gap: 0.5, speed: 1 },
+    letters: { radius: 1, dwell: 1 },
+    fruit: { hit: 1, every: 1, speed: 1 },
+    balloons: { hit: 1, every: 1 },
+    star: { catch: 1, speed: 1 },
+    count: { dwell: 1, max: 4 }
+  },
+  hard: {
+    label: 'صعب',
+    jump: { approach: 1.35, gap: 0.35, speed: 1.4 },
+    letters: { radius: 0.78, dwell: 0.62 },
+    fruit: { hit: 0.8, every: 0.72, speed: 1.3 },
+    balloons: { hit: 0.8, every: 0.72 },
+    star: { catch: 0.8, speed: 1.35 },
+    count: { dwell: 0.7, max: 5 }
+  }
+};
+const LEVELS = ['easy', 'medium', 'hard'];
+let level = 'easy';
+try {
+  const saved = sessionStorage.getItem('hm-level');
+  if (saved && DIFFICULTY[saved]) level = saved;
+} catch (e) { /* private mode */ }
+
+function setLevel(id) {
+  if (!DIFFICULTY[id]) return;
+  level = id;
+  try { sessionStorage.setItem('hm-level', id); } catch (e) { /* ignore */ }
+  syncLevelUI();
+}
+
+function styleLevelButtons() {
+  const box = document.getElementById('levelBar');
+  if (!box) return;
+  Array.from(box.children).forEach((b) => {
+    const on = b.dataset.level === level;
+    b.style.background = on ? 'linear-gradient(90deg,#39e0b0,#ffd23f)' : 'transparent';
+    b.style.color = on ? '#170b33' : '#fff8ec';
+  });
+}
+
+function syncLevelUI() {
+  const box = document.getElementById('levelBar');
+  if (box) {
+    Array.from(box.children).forEach((b) => {
+      b.classList.toggle('on', b.dataset.level === level);
+      b.setAttribute('aria-pressed', b.dataset.level === level ? 'true' : 'false');
+    });
+  }
+  const pill = document.getElementById('levelPill');
+  if (pill) pill.textContent = 'الصعوبة: ' + DIFFICULTY[level].label;
+  styleLevelButtons();
+}
+
+function buildLevelBar() {
+  const menu = document.getElementById('scr-menu');
+  if (!menu || document.getElementById('levelBar')) { syncLevelUI(); return; }
+  const bar = document.createElement('div');
+  bar.id = 'levelBar';
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'مستوى الصعوبة');
+  bar.style.cssText = 'display:flex;gap:8px;justify-content:center;margin:0 auto 14px;padding:6px;border-radius:999px;background:rgba(23,11,51,.62);width:max-content;position:relative;z-index:3';
+  LEVELS.forEach((id) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.level = id;
+    b.textContent = DIFFICULTY[id].label;
+    b.style.cssText = 'border:0;border-radius:999px;padding:9px 18px;font:inherit;font-weight:800;font-size:17px;background:transparent;color:#fff8ec;cursor:pointer';
+    b.addEventListener('click', () => setLevel(id));
+    bar.appendChild(b);
+  });
+  const grid = document.getElementById('gameGrid');
+  menu.insertBefore(bar, grid || null);
+  syncLevelUI();
+}
+
+function buildLevelPill() {
+  const hud = document.getElementById('hud');
+  if (!hud || document.getElementById('levelPill')) return;
+  const pill = document.createElement('div');
+  pill.id = 'levelPill';
+  pill.className = 'pill';
+  pill.style.cssText = 'inset-inline-start:50%;transform:translateX(-50%);font-size:14px;padding:6px 12px;opacity:.9';
+  hud.appendChild(pill);
+  syncLevelUI();
+}
+
 // Introspection hooks for automated tests. Nothing in the shipped page sets
 // this flag, so the hooks are inert in normal use.
 const TEST = window.__HM_TEST__ === true;
@@ -344,6 +446,8 @@ const api = {
   get hand() { return S.primary; },
   get pose() { return S.pose; },
   get score() { return S.score; },
+  get level() { return level; },
+  get diff() { return DIFFICULTY[level] || DIFFICULTY.easy; },
   get timeLeft() { return S.timeLeft; },
   get duration() { return S.duration; },
   get elapsed() { return S.elapsed; },
@@ -740,4 +844,6 @@ if (TEST) {
 /* ---------------- boot ---------------- */
 resize();
 buildMenu();
+buildLevelBar();
+buildLevelPill();
 requestAnimationFrame(loop);
