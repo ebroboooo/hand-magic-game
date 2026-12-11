@@ -2089,6 +2089,7 @@ export default {
     const stars = won ? 3 : coins >= Math.round(target * 0.6) ? 2 : 1;
     return {
       stars,
+      coins,
       title: won ? 'كسبت التحدي!' : stars === 2 ? 'قربت أوي!' : 'لعب حلو!',
       big: String(coins),
       unit: 'كوين',
