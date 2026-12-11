@@ -512,6 +512,31 @@ function tapTool(id) {
   if (t && t.onTap) t.onTap();
 }
 
+/* ---------------- the purse ----------------
+   One coin balance for the whole hub, saved on the device. Any game that
+   awards coins feeds it through api.wallet.add(n); the hub and the results
+   screen both show the running total. */
+const PURSE_KEY = 'hm-coins';
+function purseGet() {
+  try {
+    const v = parseInt(localStorage.getItem(PURSE_KEY) || '0', 10);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  } catch (e) { return 0; }
+}
+function pursePaint() {
+  const n = purseGet();
+  const a = $('purseN');
+  if (a) a.textContent = String(n);
+  return n;
+}
+function purseAdd(n) {
+  const add = Math.max(0, Math.round(Number(n) || 0));
+  const total = purseGet() + add;
+  try { localStorage.setItem(PURSE_KEY, String(total)); } catch (e) {}
+  pursePaint();
+  return total;
+}
+
 /* ---------------- api handed to games ---------------- */
 const api = {
   get w() { return S.w; },
@@ -531,6 +556,8 @@ const api = {
   get elapsed() { return S.elapsed; },
   get now() { return performance.now(); },
   add(n) { setScore(S.score + n); },
+  // the shared purse: a game calls api.wallet.add(n) when it awards coins
+  wallet: { get: () => purseGet(), add: (n) => purseAdd(n) },
   setScore,
   burst: core.burst,
   sparkle: core.sparkle,
@@ -618,6 +645,7 @@ function openMenu() {
   cam.style.filter = '';
   core.parts.length = 0;
   $('handHint').classList.remove('on');
+  pursePaint();
   show('scr-menu');
   fitMenu();
 }
@@ -737,6 +765,15 @@ function endGame() {
       row.appendChild(v);
       stats.appendChild(row);
     });
+  }
+  // coins earned this round feed the one purse, and the total is shown next to them
+  const earned = Math.max(0, Math.round(Number(res.coins) || 0));
+  const total = earned ? purseAdd(earned) : purseGet();
+  const pl = $('endPurse');
+  if (pl) {
+    pl.textContent = earned
+      ? 'المحفظة: ' + total + ' كوين (+' + earned + ' النهارده)'
+      : 'المحفظة: ' + total + ' كوين';
   }
   const pb = $('btnPick');
   if (pb) pb.style.display = g && g.hasChars ? '' : 'none';
