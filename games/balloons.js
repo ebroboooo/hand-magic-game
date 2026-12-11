@@ -58,10 +58,7 @@ function drawBalloon(ctx, b, api) {
   ctx.strokeStyle = 'rgba(255,255,255,.45)';
   ctx.stroke();
   if (b.gold) {
-    ctx.font = `${r}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('⭐', x, y);
+    api.emoji(ctx, '⭐', x, y, r * 1.15);
   }
   ctx.restore();
 }
