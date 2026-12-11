@@ -483,7 +483,7 @@ function renderTools(spec) {
       sw.style.background = t.color;
       b.appendChild(sw);
     } else {
-      b.textContent = t.emoji || '•';
+      b.innerHTML = core.glyphSvg(t.emoji, 26);
     }
     b.addEventListener('click', () => { if (t.onTap) t.onTap(); });
     wrap.appendChild(b);
