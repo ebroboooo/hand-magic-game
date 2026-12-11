@@ -826,7 +826,8 @@ function buildMenu() {
     b.className = 'card';
     b.dataset.game = g.id;
     b.style.setProperty('--c', g.color || '#ffd23f');
-    b.innerHTML = `<span class="e" aria-hidden="true">${ICONS[g.id] || g.emoji}</span><span class="t">${g.name}</span><span class="b"><span class="spin"></span></span>`;
+    // every card gets a drawn icon; the emoji is never used as DOM text
+    b.innerHTML = `<span class="e" aria-hidden="true">${ICONS[g.id] || core.glyphSvg(g.emoji, 34)}</span><span class="t">${g.name}</span><span class="b"><span class="spin"></span></span>`;
     b.addEventListener('click', () => startGame(g));
     grid.appendChild(b);
   });
