@@ -576,6 +576,10 @@ export default {
   },
 
   update(dt, api) {
+    // The round always uses the body measured FOR THIS ROUND. init() runs before
+    // the calibration, so caching api.body there meant the round ran on the
+    // previous measurement. Read the live one every frame instead.
+    if (api && api.body) g.body = api.body;
     if (g.flash > 0) g.flash = Math.max(0, g.flash - dt * 1.6);
     if (g.shake > 0) g.shake = Math.max(0, g.shake - dt * 3);
 
