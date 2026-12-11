@@ -51,7 +51,8 @@ function newRound(api) {
   g.dwellId = null;
   g.dwellT = 0;
   g.emoji = pick(THINGS);
-  const maxN = api.elapsed < 18 ? 4 : 5;
+  const lv = (api.diff && api.diff.count) || { max: 4, dwell: 1 };
+  const maxN = Math.min(lv.max || 4, api.elapsed < 18 ? 4 : 5);
   g.count = 1 + ((Math.random() * maxN) | 0);
   const correct = g.count;
   const set = new Set([correct]);
@@ -124,7 +125,7 @@ export default {
       g.dwellT = 0;
     }
     g.dwellT += dt;
-    if (g.dwellT >= DWELL) answer(api, over);
+    if (g.dwellT >= DWELL * ((lv.dwell) || 1)) answer(api, over);
   },
 
   draw(ctx, api) {
@@ -171,7 +172,7 @@ export default {
       ctx.restore();
 
       if (g.dwellId === c.id && g.mode === 'ask') {
-        api.ring(ctx, c.x, c.y, c.r + 12, g.dwellT / DWELL, '#ffd23f', 9);
+        api.ring(ctx, c.x, c.y, c.r + 12, g.dwellT / (DWELL * ((lv.dwell) || 1)), '#ffd23f', 9);
       }
     }
 
