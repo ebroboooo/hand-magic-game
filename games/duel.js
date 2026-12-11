@@ -305,7 +305,10 @@ export default {
   emoji: '❌',
   color: '#ff3b3b',
   needs: 'pose',
-  duration: 0,
+  // The app clock is the backstop: teach + go + countdown + a 25s round + the
+  // bravo card is about 34s, so the round always ends by 38s even if tracking
+  // never resolves and the game's own timers never get their cue.
+  duration: 38,
   scored: false,
   instruction: '',
   hint: 'لاعبين على الشاشة: واحد شمال وواحد يمين',
