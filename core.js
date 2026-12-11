@@ -136,10 +136,9 @@ export function drawParts(ctx) {
   for (const p of parts) {
     ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
     if (p.emoji) {
-      ctx.font = `${p.size * 1.8}px ${EMOJI_FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(p.emoji, p.x, p.y);
+      // a burst is drawn from the icon table, never with fillText: a text emoji
+      // is an empty box on a phone that has no glyph for it
+      drawEmoji(ctx, p.emoji, p.x, p.y, p.size * 1.8, { shadow: false, rot: p.rot });
     } else {
       ctx.save();
       ctx.translate(p.x, p.y);
