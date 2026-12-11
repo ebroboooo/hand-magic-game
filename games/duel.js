@@ -67,7 +67,7 @@ function makeCard() {
   const b = document.createElement('button');
   b.type = 'button';
   b.id = 'duelGo';
-  b.textContent = 'فهمت، يلا 👌';
+  b.textContent = 'فهمت، يلا';
   b.style.cssText = [
     'position:fixed', 'left:50%', 'transform:translateX(-50%)',
     'bottom:calc(120px + env(safe-area-inset-bottom))', 'z-index:9',
@@ -733,7 +733,7 @@ export default {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#ffd23f';
       ctx.font = '900 ' + Math.round(Math.min(w * 0.1, 40)) + 'px ' + F;
-      ctx.fillText('برافو! 🎉', w / 2, h * 0.37);
+      ctx.fillText('برافو!', w / 2, h * 0.37);
       ctx.font = '900 ' + Math.round(Math.min(w * 0.09, 34)) + 'px ' + F;
       ctx.fillStyle = COLORS[0];
       ctx.fillText(NAMES[0] + ': ' + a, w / 2, h * 0.46);
