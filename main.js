@@ -537,7 +537,7 @@ function tapTool(id) {
 const COIN_SCALE = {
   fruit: 1.6, balloons: 1.6, jump: 1.6, star: 1.5,
   letters: 4, count: 2.5, dance: 0.25, dog: 1, duel: 1,
-  draw: 0.05, mirror: 1
+  draw: 0.05, mirror: 2.5
 };
 
 /* ---------------- the purse ----------------
@@ -976,6 +976,11 @@ function endGame() {
   let earned;
   if (res.coins != null && Number.isFinite(Number(res.coins))) {
     earned = Math.max(0, Math.round(Number(res.coins)));
+  } else if (res.coinBase != null && Number.isFinite(Number(res.coinBase))) {
+    // games that keep their own counter (draw, mirror) report it here: the score
+    // HUD stays hidden, and the one scale table still decides the payout
+    const scale = COIN_SCALE[(g && g.id) || ''] || 1;
+    earned = Math.min(30, Math.max(0, Math.round(Number(res.coinBase) * scale)));
   } else if (g && g.scored === false) {
     earned = 0;
   } else {
