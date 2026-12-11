@@ -239,6 +239,39 @@ function toast(msg, ms = 4200) {
 }
 
 /* ---------------- camera ---------------- */
+// Which camera feeds the games: the selfie one by default, or the rear one.
+// The choice is remembered, and it decides whether the picture is mirrored and
+// which way a landmark maps to the screen, so the controls match what he sees.
+let facing = 'user';
+try { facing = localStorage.getItem('hm-cam') === 'rear' ? 'environment' : 'user'; } catch (e) {}
+
+function applyCamMode() {
+  const front = facing === 'user';
+  if (core.setMirror) core.setMirror(front);
+  cam.style.transform = front ? 'scaleX(-1)' : 'none';
+  const b = document.getElementById('camBtn');
+  if (b) {
+    b.setAttribute('aria-label', front ? 'الكاميرا الخلفية' : 'الكاميرا الأمامية');
+    b.title = front ? 'بدّل للكاميرا الخلفية' : 'بدّل للكاميرا الأمامية';
+    b.style.opacity = front ? '1' : '0.85';
+  }
+}
+
+async function switchCamera() {
+  facing = facing === 'user' ? 'environment' : 'user';
+  try { localStorage.setItem('hm-cam', facing === 'environment' ? 'rear' : 'front'); } catch (e) {}
+  const st = cam.srcObject;
+  if (st && st.getTracks) st.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+  cam.srcObject = null;
+  S.camState = 'idle';
+  S.pose = null;
+  S.poses = [];
+  poseTrackers.forEach((t) => t.reset());
+  applyCamMode();
+  const ok = await startCamera();
+  if (!ok) showDenied();
+}
+
 async function startCamera() {
   if (S.camState === 'live') return true;
   S.camState = 'requesting';
@@ -249,7 +282,7 @@ async function startCamera() {
   }
   const constraints = {
     audio: false,
-    video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+    video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }
   };
   try {
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -263,6 +296,7 @@ async function startCamera() {
       setTimeout(res, 2500);
     });
     core.setVideoSize(cam.videoWidth, cam.videoHeight);
+    applyCamMode();
     S.camState = 'live';
     return true;
   } catch (err) {
@@ -486,6 +520,7 @@ const api = {
   get hands() { return S.hands; },
   get hand() { return S.primary; },
   get pose() { return S.pose; },
+  get camFacing() { return facing; },
   get poses() { return S.poses; },
   get score() { return S.score; },
   get level() { return level; },
@@ -859,6 +894,9 @@ $('btnRetryCam').addEventListener('click', () => { S.camState = 'idle'; begin();
 $('btnRetryLoad').addEventListener('click', () => { S.handReady = false; handLandmarker = null; S.camState = S.camState === 'live' ? 'live' : 'idle'; begin(); });
 $('fsBtn').addEventListener('click', goFullscreen);
 $('homeBtn').addEventListener('click', openMenu);
+$('camBtn').addEventListener('click', () => switchCamera());
+$('camBtn').style.insetInlineStart = '76px';
+applyCamMode();
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
