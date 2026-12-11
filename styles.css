@@ -81,6 +81,13 @@ button.ghost{border:2px solid rgba(255,255,255,.35);background:rgba(23,11,51,.55
   font-variant-numeric:tabular-nums;text-shadow:0 8px 26px rgba(255,210,63,.35)}
 .stars{font-size:clamp(30px,10vw,44px);letter-spacing:6px;line-height:1}
 .endrow{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.endbadge{padding:7px 16px;border-radius:999px;background:rgba(57,224,176,.16);color:#39e0b0;
+  font-weight:900;font-size:15px;border:2px solid rgba(57,224,176,.55)}
+.endstats{display:flex;flex-direction:column;gap:7px;min-width:min(280px,86vw);margin:2px 0 4px}
+.endstats .row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;
+  background:rgba(255,248,236,.07);border-radius:12px;padding:8px 14px}
+.endstats .row span{font-size:14px;font-weight:700;color:#cbbcf2}
+.endstats .row b{font-size:17px;font-weight:900;color:#fff8ec;font-variant-numeric:tabular-nums}
 
 /* ---------- menu ---------- */
 #scr-menu{justify-content:flex-start;gap:12px;padding-top:calc(18px + env(safe-area-inset-top));overflow-y:auto}
