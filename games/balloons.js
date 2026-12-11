@@ -132,7 +132,7 @@ export default {
       stars,
       title: stars === 3 ? 'فرقعتها كلها!' : stars === 2 ? 'حلو أوي!' : 'لعب حلو!',
       big: String(score),
-      unit: 'بالونة'
+      unit: 'نقطة'
     };
   }
 };
