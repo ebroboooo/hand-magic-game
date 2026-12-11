@@ -12,6 +12,19 @@ const EXIT = 0.32;       // seconds it keeps travelling past the child
 const GAP = 0.62;        // seconds between shapes
 const GRACE_MS = 150;    // the pose is read this long after arrival too
 const LEAN_BAND = 0.07;  // screen widths the body must move to count as a step
+const JUMP_PASS = 0.16;  // shoulder or head rise, in torso heights, that is a real jump
+const DUCK_PASS = 0.09;  // body drop that is a real duck
+// the check is a window, not an instant: it opens this long before the shape
+// reaches him and closes this long after. A harder level tightens the window,
+// it never demands a bigger or longer movement.
+const WINDOW = {
+  easy: { pre: 460, post: 380 },
+  medium: { pre: 340, post: 280 },
+  hard: { pre: 250, post: 220 }
+};
+function winFor(api) {
+  return WINDOW[(api && api.level) || 'medium'] || WINDOW.medium;
+}
 
 // keyed by the move itself, so nothing can drift out of step with the arrow
 const KINDS = {
@@ -35,6 +48,7 @@ const g = {
   framing: 'none',
   history: [],
   baseX: null,
+  leanPeak: 0,
   lastNeed: '',
   bag: {}
 };
@@ -83,7 +97,16 @@ function makeObject(api, forceNeed) {
     resolveAt: 0,
     x: 0,
     y: 0,
-    size: 0
+    size: 0,
+    peakRise: 0,
+    peakDrop: 0,
+    peakLean: 0,
+    seenFrames: 0,
+    blindFrames: 0,
+    openAt: 0,
+    closeAt: 0,
+    winPre: 0,
+    winPost: 0
   };
 }
 
@@ -493,6 +516,7 @@ export default {
     g.framing = 'none';
     g.history = [];
     g.baseX = null;
+    g.leanPeak = 0;
     g.lastNeed = '';
     g.bag = {};
   },
@@ -509,8 +533,16 @@ export default {
         y: Math.round(g.obj.y),
         size: Math.round(g.obj.size),
         resolved: g.obj.resolved,
-        dodged: g.obj.dodged
+        dodged: g.obj.dodged,
+        skipped: !!g.obj.skipped,
+        peakRise: Math.round(g.obj.peakRise * 1000) / 1000,
+        peakDrop: Math.round(g.obj.peakDrop * 1000) / 1000,
+        peakLean: Math.round(g.obj.peakLean * 1000) / 1000,
+        seenFrames: g.obj.seenFrames,
+        blindFrames: g.obj.blindFrames,
+        window: { pre: g.obj.winPre, post: g.obj.winPost, openAt: g.obj.openAt }
       } : null,
+      windowForLevel: winFor(api),
       dodges: g.dodges,
       missed: g.missed,
       action: g.lastAction,
@@ -538,6 +570,7 @@ export default {
 
     const pose = api.pose;
     let action = 'stand';
+    let leanNow = 0;
     if (pose && pose.visible) {
       g.seen++;
       g.framing = pose.framing || 'good';
@@ -548,6 +581,7 @@ export default {
         const x = pose.shoulder.x / api.w;
         if (g.baseX == null) g.baseX = x;
         const dx = x - g.baseX;
+        leanNow = Math.abs(dx);
         if (dx > LEAN_BAND) action = 'right';
         else if (dx < -LEAN_BAND) action = 'left';
         else g.baseX += (x - g.baseX) * 0.005;  // drift with him, slowly, so a real step is never absorbed
@@ -558,6 +592,10 @@ export default {
       g.baseX = null;
     }
     g.lastAction = action;
+    // the biggest sideways move seen recently, so one clear step counts even if
+    // he steps back to the middle straight after
+    if (leanNow > g.leanPeak) g.leanPeak = leanNow;
+    else g.leanPeak = Math.max(0, g.leanPeak - 0.002);
     remember(api.now, action);
 
     if (!g.obj) {
@@ -578,29 +616,58 @@ export default {
     o.y = p.y;
     o.size = p.size;
 
-    // arrival: decide a little after the moment of arrival so a reaction at the
-    // exact moment still counts
-    if (!o.arriveAt && o.t >= 1) {
-      o.arriveAt = api.now;
-      o.resolveAt = api.now + GRACE_MS;
+    // ---- the fairness window ----
+    // The check is not a single frame. It opens a moment before the shape
+    // reaches him and closes a moment after it passes, and it remembers the
+    // strongest move seen anywhere inside it. One clean jump is enough, it does
+    // not have to be held, and a frame where the body is not tracked is ignored
+    // rather than counted against him.
+    const win = winFor(api);
+    const perT = ((knobs(api).approach || APPROACH) * 1000) / Math.max(0.2, o.speed);
+    const msToGo = (1 - o.t) * perT;
+    if (!o.openAt && msToGo <= win.pre) {
+      o.openAt = api.now;
+      o.winPre = win.pre;
+      o.winPost = win.post;
     }
-    if (o.arriveAt && !o.resolved && api.now >= o.resolveAt) {
-      o.resolved = true;
-      const ok = heldAround(o.need, o.arriveAt - 80, o.arriveAt + GRACE_MS);
-      if (ok) {
-        o.dodged = true;
-        g.dodges++;
-        api.add(1);
-        api.success();
-        burst(o.x, o.y, { count: 16, power: 1.1 });
+    if (o.openAt && !o.resolved) {
+      const reliable = !!(pose && pose.visible && pose.reliable !== false);
+      if (reliable) {
+        o.seenFrames++;
+        const pr = Number(pose.peakRise);
+        const pd = Number(pose.peakDrop);
+        if (Number.isFinite(pr)) o.peakRise = Math.max(o.peakRise, pr);
+        if (Number.isFinite(pd)) o.peakDrop = Math.max(o.peakDrop, pd);
+        if (g.leanPeak > o.peakLean) o.peakLean = g.leanPeak;
       } else {
-        g.missed++;
-        g.flash = 1;
-        g.flashColor = o.color;
-        g.shake = 1;
-        api.fail();
+        o.blindFrames++;
+      }
+      if ((o.t - 1) * perT >= win.post) {
+        o.resolved = true;
+        let ok;
+        if (o.need === 'jump') ok = o.peakRise >= JUMP_PASS;
+        else if (o.need === 'duck') ok = o.peakDrop >= DUCK_PASS;
+        else ok = o.peakLean >= LEAN_BAND;
+        if (ok) {
+          o.dodged = true;
+          g.dodges++;
+          api.add(1);
+          api.success();
+          burst(o.x, o.y, { count: 16, power: 1.1 });
+        } else if (o.seenFrames <= 2) {
+          // the camera never really saw him inside the window: not his miss, so
+          // it neither scores nor fails
+          o.skipped = true;
+        } else {
+          g.missed++;
+          g.flash = 1;
+          g.flashColor = o.color;
+          g.shake = 1;
+          api.fail();
+        }
       }
     }
+
 
     if (o.t >= 1 + EXIT) {
       const progress = Math.min(1, (api.elapsed || 0) / 45);
