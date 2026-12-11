@@ -707,12 +707,17 @@ function endGame() {
   } catch (e) {
     res = defaultResult(S.score);
   }
-  $('endStars').textContent = res.stars ? '⭐'.repeat(res.stars) : '';
+  // stars as inline SVG: no emoji anywhere in the UI
+  const starPath = 'M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.6 6.1 20.7l1.2-6.6L2.5 9.5l6.6-.9z';
+  let starHtml = '';
+  for (let i = 0; i < (res.stars || 0); i++) {
+    starHtml += '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="' + starPath + '" fill="#ffd23f"/></svg>';
+  }
+  $('endStars').innerHTML = starHtml;
   $('endTitle').textContent = res.title || 'خلصنا!';
   $('endScore').textContent = res.big != null ? String(res.big) : String(S.score);
   $('endScore').style.display = res.big === '' ? 'none' : '';
   $('endUnit').textContent = res.unit || '';
-  if (res.emoji) $('endStars').textContent = res.emoji;
   const badge = $('endBadge');
   if (badge) {
     badge.textContent = res.badge || '';
@@ -917,7 +922,7 @@ async function goFullscreen() {
   if (fn) {
     try { await fn.call(el); return; } catch (e) { /* fall through */ }
   }
-  toast('على الآيفون: من سفاري دوس زر المشاركة ⬆️ واختار «ملء الشاشة»، أو اعرض الشاشة على التلفزيون بـ AirPlay.', 7000);
+  toast('على الآيفون: من سفاري دوس زر المشاركة (المربع اللي فيه سهم لفوق) واختار «ملء الشاشة»، أو اعرض الشاشة على التلفزيون بـ AirPlay.', 7000);
 }
 
 /* ---------------- wiring ---------------- */
@@ -935,9 +940,13 @@ $('btnPick').addEventListener('click', () => {
   S.game.pickOnStart = true;
   startGame(S.game);
 });
-// a game can take taps on the stage (the character picker does)
-canvas.addEventListener('pointerdown', (e) => {
+// a game can take taps on the stage (the character picker does).
+// #stage is pointer-events:none so the video behind it stays visible, which means
+// the canvas never receives events itself: listen on the document and let taps
+// through, skipping anything that is a real control.
+document.addEventListener('pointerdown', (e) => {
   if (!S.game || !S.game.tap) return;
+  if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea, label')) return;
   const r = canvas.getBoundingClientRect();
   const x = (e.clientX - r.left) * (S.w / (r.width || 1));
   const y = (e.clientY - r.top) * (S.h / (r.height || 1));
