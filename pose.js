@@ -17,6 +17,8 @@ const CALM_BAND = 0.11;    // baseline only follows the body inside this band
 const CALM_RATE = 0.035;   // and only this fast
 const REFRACTORY_MS = 380; // no baseline drift right after an action
 const FRAMING_JUMP = 0.3;  // torso size change that means "the child moved"
+const PEAK_HOLD_MS = 700;  // how long a peak rise or drop stays valid
+const RELIABLE_VIS = 0.4;  // below this the body is not being tracked well
 
 const vis = (lms, i) => {
   const p = lms[i];
@@ -30,6 +32,7 @@ export function createPoseTracker() {
   let prev = 'stand';
   let lastJumpAt = 0, lastDuckAt = 0, lastActionAt = 0;
   let jumpFrames = 0, duckFrames = 0;
+  let peakRise = 0, peakDrop = 0, peakAt = 0;
 
   function reset() {
     base = null;
@@ -40,6 +43,9 @@ export function createPoseTracker() {
     lastActionAt = 0;
     jumpFrames = 0;
     duckFrames = 0;
+    peakRise = 0;
+    peakDrop = 0;
+    peakAt = 0;
   }
 
   function step(lms, now) {
@@ -76,10 +82,21 @@ export function createPoseTracker() {
       base = { sh: sSh, nose: sNose, hip: sHip, torso };
     }
 
-    const rise = (base.sh - sSh) / torso;
-    // ducking drops the head and the shoulders, and on a phone one of the two
-    // is often noisy, so take whichever moved more
+    // a jump lifts the shoulders and the head, and on a phone one of the two is
+    // often noisy, so take whichever moved more: a real jump clears the bar on
+    // at least one of them
+    const rise = Math.max((base.sh - sSh) / torso, (base.nose - sNose) / torso);
+    // ducking drops the head and the shoulders, same reasoning
     const drop = Math.max((sNose - base.nose) / torso, (sSh - base.sh) / torso);
+
+    // the peak of the last PEAK_HOLD_MS, so one clean frame of a real jump is
+    // enough and the action never has to be held
+    if (rise > peakRise) { peakRise = rise; peakAt = now; }
+    if (drop > peakDrop) { peakDrop = drop; peakAt = now; }
+    if (now - peakAt > PEAK_HOLD_MS) {
+      peakRise = Math.max(0, peakRise - 0.03);
+      peakDrop = Math.max(0, peakDrop - 0.03);
+    }
 
     if (rise > JUMP_RISE) jumpFrames++; else jumpFrames = 0;
     if (drop > DUCK_DROP) duckFrames++; else duckFrames = 0;
@@ -106,6 +123,12 @@ export function createPoseTracker() {
       action,
       jumpAmt: rise,
       duckAmt: drop,
+      rise,
+      drop,
+      peakRise,
+      peakDrop,
+      // was the body tracked well enough on this frame to believe it?
+      reliable: bodyVis >= RELIABLE_VIS && torso >= 0.045,
       lastJumpAt,
       lastDuckAt,
       at: now,
