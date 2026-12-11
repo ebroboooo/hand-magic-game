@@ -1438,6 +1438,8 @@ export default {
       if (!c.taken && Math.abs(laneX(c.lane) - g.dogX) < 0.55 && Math.abs(c.z - DOG_Z) < 0.62) {
         c.taken = true;
         g.coinCount += 1;
+        // the HUD counter is the coin count, so it moves as he collects
+        if (api.setScore) api.setScore(g.coinCount);
         api.tone && api.tone(1240, 0.05, 'sine', 0.05, 1);
         const p = proj(api, laneX(c.lane), c.y, c.z);
         sparkle(p.x, p.y, { count: 4 });
@@ -1466,7 +1468,8 @@ export default {
           if (clear) {
             o.passed = true;
             g.dodges += 1;
-            api.add(1);
+            // dodges are counted for the result card, not as the headline number
+            g.dodges += 0;
             api.success && api.success();
             sparkle(proj(api, laneX(o.lane), o.h, o.z).x, proj(api, laneX(o.lane), o.h, o.z).y, { count: 7 });
           } else {
