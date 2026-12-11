@@ -804,7 +804,7 @@ export default {
     // row 1: three lanes from above, the dog in the middle, arrows either side
     const laneW = w * 0.088;
     const laneH = h * 0.082;
-    const midX = colRight - laneW * 1.5;
+    const midX = colRight - laneW * 1.75;
     const y1 = rows[0];
     for (let i = 0; i < 3; i++) {
       const x = midX + (i - 1) * laneW * 1.06;
@@ -820,7 +820,7 @@ export default {
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     for (const side of [-1, 1]) {
-      const ax = midX + side * laneW * 1.9;
+      const ax = midX + side * laneW * 1.85;
       const ay = y1;
       ctx.beginPath();
       ctx.moveTo(ax - side * 7, ay);
