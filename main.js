@@ -46,7 +46,9 @@ const ICONS = {
   mirror: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><ellipse cx="24" cy="19" rx="12" ry="14" fill="#c084fc"/><ellipse cx="24" cy="19" rx="8" ry="10" fill="#ede9fe" opacity=".8"/><path d="M24 33v10" stroke="#8b5cf6" stroke-width="5.5" stroke-linecap="round"/></svg>',
   letters: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M33 7l8 8-21 21-10 3 3-10z" fill="#39e0b0"/><path d="M33 7l8 8-4.5 4.5-8-8z" fill="#fff8ec"/><path d="M10 39l3-10 7 7z" fill="#ffd23f"/></svg>',
   star: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M24 5l6 12.2 13.4 1.9-9.7 9.5 2.3 13.4L24 35.7 12 42l2.3-13.4-9.7-9.5L18 17.2z" fill="#ffd23f"/><path d="M24 12l3.4 7 7.6 1-5.5 5.4 1.3 7.6L24 29.5" fill="#fff" opacity=".3"/></svg>',
-  draw: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M29 7l12 12-16 16-12-12z" fill="#ff4d8d"/><path d="M13 23l12 12-4 6-10-3-3-10z" fill="#ffd23f"/><circle cx="10" cy="38" r="3.4" fill="#39e0b0"/></svg>'
+  draw: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M29 7l12 12-16 16-12-12z" fill="#ff4d8d"/><path d="M13 23l12 12-4 6-10-3-3-10z" fill="#ffd23f"/><circle cx="10" cy="38" r="3.4" fill="#39e0b0"/></svg>',
+  dance: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><circle cx="24" cy="11" r="6" fill="#ffd9b3"/><path d="M24 18l-5 10 4 3 3-6 3 6 4-3-5-10z" fill="#39b6ff"/><path d="M19 22l-9-6M29 22l9-6" stroke="#ffd9b3" stroke-width="4" stroke-linecap="round"/><path d="M23 31l-4 10M25 31l4 10" stroke="#2b2b6b" stroke-width="4" stroke-linecap="round"/><path d="M40 10l2 4 4 2-4 2-2 4-2-4-4-2 4-2z" fill="#ffd23f"/></svg>',
+  duel: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M24 4c4 6 7 9 7 15a7 7 0 1 1-14 0c0-6 3-9 7-15z" fill="#39b6ff"/><circle cx="24" cy="19" r="3" fill="#fff8ec"/><path d="M18 30l-4 8M30 30l4 8M24 30v10" stroke="#ff9f45" stroke-width="4" stroke-linecap="round"/><path d="M36 34l8 8M44 34l-8 8" stroke="#ff4d8d" stroke-width="4" stroke-linecap="round"/></svg>'
 };
 
 
@@ -195,7 +197,7 @@ const S = {
   toolRects: [],
   hiddenAt: 0,
   lastFrameAt: 0,
-  virtual: { hand: null, pose: null }
+  virtual: { hand: null, pose: null, lms: null }
 };
 
 let handLandmarker = null;
@@ -744,7 +746,14 @@ function loop(ts) {
       detectHands(now);
     }
     if (S.game.needs === 'pose') {
-      if (TEST && S.virtual.pose) {
+      if (TEST && S.virtual.lms) {
+        const found = S.virtual.lms.slice(0, 2);
+        S.poses = found.map((lms, i) => {
+          const p = poseTrackers[i].step(lms, now);
+          return p ? poseFromLandmarks(lms, p) : null;
+        }).filter(Boolean);
+        S.pose = S.poses[0] || null;
+      } else if (TEST && S.virtual.pose) {
         const a = S.virtual.pose.action;
         const prev = S.pose ? S.pose.action : 'stand';
         S.pose = {
@@ -873,15 +882,8 @@ if (TEST) {
     clearHand() { S.virtual.hand = null; },
     setPose(action) { S.virtual.pose = action ? { action } : null; },
     // drive the real pose pipeline from synthetic landmarks (up to two bodies)
-    setLandmarks(arr) {
-      const found = (arr || []).slice(0, 2);
-      S.poses = found.map((lms, i) => {
-        const p = poseTrackers[i].step(lms, performance.now());
-        return p ? poseFromLandmarks(lms, p) : null;
-      }).filter(Boolean);
-      S.pose = S.poses[0] || null;
-      return S.poses.length;
-    },
+    setLandmarks(arr) { S.virtual.lms = (arr || []).slice(0, 2); return S.virtual.lms.length; },
+    clearLandmarks() { S.virtual.lms = null; },
     endNow: () => endGame(),
     again: () => startGame(S.game),
     tapTool: (id) => tapTool(id),
