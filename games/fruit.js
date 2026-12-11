@@ -12,11 +12,15 @@ const g = {
   hitR: HIT_R
 };
 
+function knobs(api) {
+  return (api.diff && api.diff.fruit) || { hit: 1, every: 1, speed: 1 };
+}
+
 function spawn(api) {
   const r = 34 + Math.random() * 16;
   const fromTop = Math.random() < 0.72;
   const x = 40 + Math.random() * Math.max(60, api.w - 80);
-  const speed = 110 + Math.random() * 90 + api.elapsed * 1.6;
+  const speed = (110 + Math.random() * 90 + api.elapsed * 1.6) * (knobs(api).speed || 1);
   const gold = Math.random() < 0.1;
   g.objects.push({
     x,
@@ -52,7 +56,7 @@ export default {
   update(dt, api) {
     const hand = api.hand;
     g.spawnAcc += dt * 1000;
-    const every = Math.max(340, 680 - api.elapsed * 5.2);
+    const every = Math.max(240, (680 - api.elapsed * 5.2) * (knobs(api).every || 1));
     if (g.spawnAcc >= every) {
       g.spawnAcc = 0;
       spawn(api);
@@ -68,7 +72,7 @@ export default {
       if (o.x < o.r) { o.x = o.r; o.vx = Math.abs(o.vx); }
       if (o.x > api.w - o.r) { o.x = api.w - o.r; o.vx = -Math.abs(o.vx); }
 
-      if (hand && Math.hypot(hand.x - o.x, hand.y - o.y) < o.r + HIT_R) {
+      if (hand && Math.hypot(hand.x - o.x, hand.y - o.y) < o.r + HIT_R * (knobs(api).hit || 1)) {
         g.objects.splice(i, 1);
         api.add(o.gold ? 3 : 1);
         burst(o.x, o.y, { emoji: o.emoji, emojiSize: o.r, count: 12 });
