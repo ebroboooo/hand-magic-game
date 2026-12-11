@@ -563,6 +563,154 @@ function purseAdd(n) {
   return total;
 }
 
+/* ---------------- the body calibration ----------------
+   Before a game that reads his body, the child stands still for two seconds and
+   the game measures him from the live pose feed: torso length in pixels,
+   shoulder width, his standing shoulder height, and the frame he fills. Those
+   numbers are what every movement threshold is a fraction of, so the same real
+   jump passes whether he stands close to the camera or far from it. The
+   measurement is saved on the device, and a fresh one is taken every time,
+   because his distance and the light change between games. */
+const clamp = core.clamp;
+const TAU = core.TAU;
+const BODY_KEY = 'hm-body';
+const CALIB_MS = 2000;        // how long he stands still
+const CALIB_MIN_FRAMES = 8;   // fewer readable frames than this is not a calibration
+const CALIB_CONFIRM_MS = 700; // the "took it" beat before play starts
+
+const calib = {
+  on: false, ok: false, startedAt: 0, doneAt: 0, tries: 0,
+  samples: [], msg: '', saved: null, fresh: null, failMsg: ''
+};
+
+function bodyLoad() {
+  try {
+    const v = JSON.parse(localStorage.getItem(BODY_KEY) || 'null');
+    if (v && v.torsoPx > 8 && v.shoulderWPx > 8) return v;
+  } catch (e) {}
+  return null;
+}
+function bodySave(b) {
+  try { localStorage.setItem(BODY_KEY, JSON.stringify(b)); } catch (e) {}
+}
+
+function calibStart() {
+  calib.on = true;
+  calib.ok = false;
+  calib.startedAt = 0;
+  calib.doneAt = 0;
+  calib.samples = [];
+  calib.msg = 'قف ثابت قدام الكاميرا';
+  calib.failMsg = '';
+  calib.saved = bodyLoad();
+  calib.fresh = null;
+  S.body = null;
+  S.calibOn = true;
+}
+
+function calibSample(now) {
+  const pose = S.pose;
+  if (!pose || !pose.visible || pose.reliable === false) return false;
+  const pts = pose.points || [];
+  const shW = pts.length > 12 ? Math.abs(pts[12].x - pts[11].x) : 0;
+  const torso = pose.hip && pose.shoulder ? Math.abs(pose.hip.y - pose.shoulder.y) : 0;
+  if (torso < 10 || shW < 10) return false;
+  calib.samples.push({
+    torsoPx: torso, shoulderWPx: shW,
+    baseY: pose.shoulder.y, baseX: pose.shoulder.x,
+    conf: pose.confidence == null ? 1 : pose.confidence, at: now
+  });
+  return true;
+}
+
+function calibFinish(now) {
+  const n = calib.samples.length;
+  if (n < CALIB_MIN_FRAMES) {
+    // never start a round on a bad baseline: say so and take it again
+    calib.startedAt = 0;
+    calib.samples = [];
+    calib.tries++;
+    calib.failMsg = calib.tries > 1
+      ? 'لسه مش شايفك. ابعد خطوة لورا وخلي جسمك كله في الشاشة'
+      : 'مش شايفك كويس. ابعد خطوة لورا وجرب تاني';
+    return false;
+  }
+  const med = (arr) => { const a = arr.slice().sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+  const b = {
+    torsoPx: Math.round(med(calib.samples.map((s) => s.torsoPx))),
+    shoulderWPx: Math.round(med(calib.samples.map((s) => s.shoulderWPx))),
+    baseY: Math.round(med(calib.samples.map((s) => s.baseY))),
+    baseX: Math.round(med(calib.samples.map((s) => s.baseX))),
+    frameW: S.w, frameH: S.h,
+    at: Date.now(),
+    mode: 'front',
+    model: 'mediapipe-pose'
+  };
+  b.torsoFrac = Math.round((b.torsoPx / S.h) * 1000) / 1000;
+  calib.fresh = b;
+  calib.ok = true;
+  calib.doneAt = now;
+  S.body = b;
+  bodySave(b);
+  try { api.boop && api.boop(660); api.success && api.success(); } catch (e) {}
+  return true;
+}
+
+function calibTick(now, ctx, dt) {
+  if (!calib.startedAt) calib.startedAt = now;
+  if (!calib.ok) {
+    calibSample(now);
+    const p = clamp((now - calib.startedAt) / CALIB_MS, 0, 1);
+    calib.msg = calib.failMsg || 'قف ثابت قدام الكاميرا';
+    if (p >= 1) calibFinish(now);
+    drawCalib(ctx, p);
+    return;
+  }
+  // a short beat that shows it took, then the round starts
+  drawCalib(ctx, 1);
+  if (now - calib.doneAt > CALIB_CONFIRM_MS) {
+    calib.on = false;
+    S.calibOn = false;
+    S.startAt = performance.now();
+    S.clockHold = 0;
+  }
+}
+
+function drawCalib(ctx, p) {
+  const w = S.w;
+  const h = S.h;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,17,34,.55)';
+  ctx.fillRect(0, 0, w, h);
+  const cx = w / 2;
+  const cy = h * 0.44;
+  const r = Math.min(w, h) * 0.16;
+  ctx.lineWidth = 12;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,248,236,.22)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.stroke();
+  ctx.strokeStyle = calib.ok ? '#39e0b0' : '#ffd23f';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + TAU * (calib.ok ? 1 : p));
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = calib.ok ? '#39e0b0' : '#ffd23f';
+  ctx.font = '900 40px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
+  ctx.fillText(calib.ok ? 'تمام' : Math.round(p * 100) + '%', cx, cy);
+  ctx.fillStyle = '#fff8ec';
+  ctx.font = '800 22px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
+  ctx.fillText(calib.ok ? 'قست جسمك' : calib.msg, cx, cy + r + 52);
+  if (!calib.ok) {
+    ctx.fillStyle = 'rgba(255,248,236,.75)';
+    ctx.font = '700 16px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
+    ctx.fillText('خلي جسمك كله في الشاشة وابعد خطوة لورا', cx, cy + r + 88);
+  }
+  ctx.restore();
+}
+
 /* ---------------- api handed to games ---------------- */
 const api = {
   get w() { return S.w; },
@@ -576,6 +724,8 @@ const api = {
   get poses() { return S.poses; },
   get score() { return S.score; },
   get level() { return level; },
+  // the numbers from the calibration this round: thresholds are fractions of these
+  get body() { return S.body || bodyLoad(); },
   get diff() { return DIFFICULTY[level] || DIFFICULTY.easy; },
   get timeLeft() { return S.timeLeft; },
   get duration() { return S.duration; },
@@ -729,6 +879,10 @@ async function startGame(game) {
   }
   S.phase = 'playing';
   S.clockHold = 0;
+  // games that read his body measure him first: two seconds, every time, before
+  // the first shape appears
+  if (needPose) calibStart();
+  else { S.calibOn = false; S.body = bodyLoad(); }
   const rb = $('recalBtn');
   if (rb) rb.classList.toggle('avail', !!(game && game.hasCalib));
   show(null);
@@ -971,11 +1125,17 @@ function loop(ts) {
     }
 
     ctx.clearRect(0, 0, S.w, S.h);
-    try {
-      S.game.update(dt, api);
-      S.game.draw(ctx, api);
-    } catch (e) {
-      if (TEST) console.error(e);
+    if (S.calibOn) {
+      // the round clock waits and no shape appears until he is measured
+      S.clockHold = now;
+      calibTick(now, ctx, dt);
+    } else {
+      try {
+        S.game.update(dt, api);
+        S.game.draw(ctx, api);
+      } catch (e) {
+        if (TEST) console.error(e);
+      }
     }
     core.updateParts(dt);
     core.drawParts(ctx);
@@ -1096,6 +1256,8 @@ if (TEST) {
     clearLandmarks() { S.virtual.lms = null; },
     endNow: () => endGame(),
     setLevel: (id) => setLevel(id),
+    body: () => S.body || bodyLoad(),
+    calib: () => ({ on: !!S.calibOn, ok: calib.ok, tries: calib.tries, samples: calib.samples.length, msg: calib.msg, saved: calib.saved, fresh: calib.fresh }),
     // a test can ask the running game for a specific cue (the jump game's moves)
     spawnMove: (kind) => (S.game && S.game.spawn ? S.game.spawn(api, kind) : null),
     again: () => startGame(S.game),
