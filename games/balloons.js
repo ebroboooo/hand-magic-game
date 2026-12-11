@@ -6,6 +6,10 @@ const HIT_R = 40;
 
 const g = { balloons: [], acc: 0 };
 
+function knobs(api) {
+  return (api.diff && api.diff.balloons) || { hit: 1, every: 1 };
+}
+
 function spawn(api) {
   const r = 30 + Math.random() * 16;
   const gold = Math.random() < 0.12;
@@ -81,7 +85,7 @@ export default {
   update(dt, api) {
     const hand = api.hand;
     g.acc += dt * 1000;
-    const every = Math.max(320, 620 - api.elapsed * 4);
+    const every = Math.max(220, (620 - api.elapsed * 4) * (knobs(api).every || 1));
     if (g.acc >= every) {
       g.acc = 0;
       spawn(api);
@@ -93,7 +97,7 @@ export default {
       b.y += b.vy * dt;
       const x = b.x + Math.sin(b.sway) * b.swayAmp;
       b.drawX = x;
-      if (hand && Math.hypot(hand.x - x, hand.y - b.y) < b.r + HIT_R) {
+      if (hand && Math.hypot(hand.x - x, hand.y - b.y) < b.r + HIT_R * (knobs(api).hit || 1)) {
         g.balloons.splice(i, 1);
         api.add(b.gold ? 3 : 1);
         burst(x, b.y, { colors: [b.color, '#fff8ec'], count: 14, power: 1.1 });
