@@ -27,6 +27,12 @@ const PART_VIS = 0.55;      // landmark visibility that counts as seen
 const TORSO_MIN = 0.10;     // torso this small means "come closer"
 const TORSO_MAX = 0.34;     // torso this big means "step back"
 const QUIET_MS = 1000;      // unreadable this long before play says anything
+const COIN_R = 0.23;        // coin radius in world units
+const COIN_LINE = 5;        // coins in one line
+const COIN_GAP = 1.9;       // spacing along the road, so they read as separate
+const COIN_EVERY = 2.4;     // seconds between coin lines
+const COIN_H = 0.62;        // how high a coin floats over the road
+const TARGETS = { easy: 22, medium: 30, hard: 42 };
 const SLIDE_ON = 0.28;     // shoulders this far below his own stand, in torsos
 const SLIDE_OFF = 0.16;    // and back above this to stand up again (hysteresis)
 const SLIDE_HOLD = 0.25;   // seconds the duck must last before it counts
@@ -80,6 +86,14 @@ const g = {
   dim: 0,
   laneWant: 1,
   laneAt: 0,
+  kind: 'dog',
+  pickAt: 0,
+  coins: [],
+  coinCount: 0,
+  target: TARGETS.medium,
+  won: false,
+  winAt: 0,
+  nextCoinAt: 0,
   knobs: { approach: 1.8, gap: 0.5, speed: 1 }
 };
 
@@ -183,6 +197,74 @@ function calibMessage(body) {
   if (body.torso > TORSO_MAX) return 'ابعد خطوة لورا';
   if (!body.parts.head) return 'خلي راسك في الكادر';
   return 'ثبت كده، أنا باخد مقاسك';
+}
+
+// A line of coins in one lane, floating over the road: flat, in a gentle arc
+// over a jump, or low enough to sweep up while sliding.
+function spawnCoins(api) {
+  g.nextCoinAt = api.now + (COIN_EVERY * 1000) / Math.max(0.5, g.knobs.speed || 1);
+  const order = [0, 1, 2].sort(() => rand(0, 1) - 0.5);
+  let lane = -1;
+  for (const L of order) {
+    if (!g.obstacles.some((o) => o.lane === L && o.z > FAR_Z - 16)) { lane = L; break; }
+  }
+  if (lane < 0) return;
+  const shape = rand(0, 1);
+  for (let i = 0; i < COIN_LINE; i++) {
+    const t2 = COIN_LINE > 1 ? i / (COIN_LINE - 1) : 0;
+    let y = COIN_H;
+    if (shape > 0.72) y = COIN_H + Math.sin(t2 * Math.PI) * 0.8;
+    else if (shape < 0.2) y = COIN_H * 0.62;
+    g.coins.push({ lane, z: FAR_Z + 1 + i * COIN_GAP, y, spin: rand(0, TAU), taken: false });
+  }
+}
+
+function drawCoin(ctx, api, c) {
+  const p = proj(api, laneX(c.lane), c.y, c.z);
+  const r = p.s * COIN_R;
+  if (r < 1) return;
+  const w = r * (0.3 + 0.7 * Math.abs(Math.cos(c.spin)));
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.globalAlpha = 0.22;
+  ctx.fillStyle = '#ffd23f';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, w * 1.7, r * 1.55, 0, 0, TAU);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#f0a92b';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, w, r, 0, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#ffd964';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, w * 0.7, r * 0.76, 0, 0, TAU);
+  ctx.fill();
+  if (w > 3.2) {
+    ctx.fillStyle = '#e08f16';
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.4);
+    ctx.lineTo(w * 0.4, 0);
+    ctx.lineTo(0, r * 0.4);
+    ctx.lineTo(-w * 0.4, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// The picker: one row of six cards, each with the character from behind and
+// its name, the one he plays as drawn with a green edge.
+function pickRects(api) {
+  const w = api.w;
+  const h = api.h;
+  const margin = 10;
+  const gap = 6;
+  const n = CHARS.length;
+  const cw = (w - margin * 2 - gap * (n - 1)) / n;
+  const ch = Math.min(106, cw * 1.8);
+  const y = h * 0.4;
+  return CHARS.map((c, i) => ({ id: c.id, name: c.name, x: margin + i * (cw + gap), y, w: cw, h: ch }));
 }
 
 function camX() {
@@ -305,9 +387,40 @@ function dogLeg(ctx, api, hx, hy, phase, len1, len2, width, col, paw) {
   return { x: footX, y: footY };
 }
 
-// The dog, drawn from behind at a given point and scale. Shared by the game and
-// the teach card so the icon is the same animal.
-function dogBody(ctx, api, x, y, s, st) {
+// ---- the cast: six original characters, one skeleton ----
+// Every one is drawn by the same function with a different coat, ears, tail and
+// a couple of extras, so a new character cannot drift out of sync with the run,
+// jump, slide and blink that the dog already has.
+const CHARS = [
+  { id: 'dog', name: 'كلب', body: '#e8a34a', dark: '#c9822f', light: '#ffe0b3', head: '#e8a34a', accent: '#ff4d6d', ears: 'flop', tail: 'side' },
+  { id: 'cat', name: 'قطة', body: '#9aa3b2', dark: '#79818f', light: '#f2f4f8', head: '#9aa3b2', accent: '#ff8fb1', ears: 'point', tail: 'curl', whiskers: true },
+  { id: 'fox', name: 'ثعلب', body: '#e2723a', dark: '#b8501f', light: '#ffe8d6', head: '#e2723a', accent: '#ffd23f', ears: 'bigpoint', tail: 'bushy' },
+  { id: 'boy', name: 'ولد', body: '#4aa3e8', dark: '#2f7cba', light: '#ffe6c8', head: '#e8b98a', accent: '#ffffff', ears: 'none', tail: 'none', hair: '#3b2a20' },
+  { id: 'robot', name: 'روبوت', body: '#a8bccd', dark: '#7d93a6', light: '#39e0b0', head: '#c3d3df', accent: '#39e0b0', ears: 'none', tail: 'none', antenna: true, visor: true },
+  { id: 'dino', name: 'ديناصور', body: '#3fbf7f', dark: '#2f9b63', light: '#c8f0d8', head: '#3fbf7f', accent: '#ffd23f', ears: 'none', tail: 'thick', spikes: true }
+];
+
+function charCfg(kind) {
+  for (const c of CHARS) if (c.id === kind) return c;
+  return CHARS[0];
+}
+
+// Which character he plays as, remembered between rounds and sessions.
+const CHAR_KEY = 'hm-char';
+function loadChar() {
+  try {
+    const v = localStorage.getItem(CHAR_KEY);
+    return v && charCfg(v).id === v ? v : null;
+  } catch (e) { return null; }
+}
+function saveChar(id) {
+  try { localStorage.setItem(CHAR_KEY, id); } catch (e) {}
+}
+
+// The character, drawn from behind at a given point and scale. Shared by the
+// game, the teach card and the picker so they are always the same animal.
+function charBody(ctx, api, x, y, s, st) {
+  const C = charCfg(st.kind);
   const slide = clamp(st.slide || 0, 0, 1);
   const air = !!st.air;
   const stumble = st.stumble || 0;
@@ -319,9 +432,10 @@ function dogBody(ctx, api, x, y, s, st) {
   const blink = !!st.blink;
   const airStretch = air ? clamp((st.vy || 0) / 8, -0.4, 0.5) : 0;
 
-  const fur = '#e8a34a';
-  const furDark = '#c9822f';
-  const cream = '#ffe0b3';
+  const fur = C.body;
+  const furDark = C.dark;
+  const cream = C.light;
+  const headCol = C.head || C.body;
   const ink = '#4a2b12';
 
   ctx.save();
@@ -338,6 +452,20 @@ function dogBody(ctx, api, x, y, s, st) {
   const bodyW = s * 0.72;
   const bodyH = s * 0.6;
   const bodyY = -bodyH - s * 0.2;
+
+  // spikes go behind everything, so they read as a back ridge
+  if (C.spikes) {
+    ctx.fillStyle = furDark;
+    for (let i = 0; i < 4; i++) {
+      const sy2 = bodyY + bodyH * (0.18 + i * 0.2);
+      ctx.beginPath();
+      ctx.moveTo(-bodyW * 0.1, sy2);
+      ctx.lineTo(0, sy2 - s * 0.1);
+      ctx.lineTo(bodyW * 0.1, sy2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
 
   if (slide > 0.25) {
     ctx.save();
@@ -367,33 +495,70 @@ function dogBody(ctx, api, x, y, s, st) {
     dogLeg(ctx, api, bodyW * 0.28, bodyY + bodyH * 0.82, ph + Math.PI, s * 0.3, s * 0.3, s * 0.15, furDark, cream);
   }
 
+  // tail behind the body
+  if (C.tail === 'side' || C.tail === 'curl' || C.tail === 'bushy' || C.tail === 'thick') {
+    const wagA = Math.sin(ph * 1.7) * 0.3 + Math.sin(ph * 0.8) * 0.1;
+    ctx.save();
+    ctx.translate(bodyW * 0.3, bodyY + bodyH * 0.6);
+    ctx.rotate(-0.8 + wagA);
+    ctx.lineCap = 'round';
+    if (C.tail === 'bushy' || C.tail === 'thick') {
+      ctx.strokeStyle = furDark;
+      ctx.lineWidth = s * (C.tail === 'bushy' ? 0.24 : 0.19);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(s * 0.14, -s * 0.22, s * 0.06, -s * 0.4);
+      ctx.stroke();
+      ctx.strokeStyle = cream;
+      ctx.lineWidth = s * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.09, -s * 0.3);
+      ctx.lineTo(s * 0.06, -s * 0.41);
+      ctx.stroke();
+    } else if (C.tail === 'curl') {
+      ctx.strokeStyle = furDark;
+      ctx.lineWidth = s * 0.11;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(s * 0.12, -s * 0.24, s * 0.02, -s * 0.4);
+      ctx.quadraticCurveTo(-s * 0.04, -s * 0.5, s * 0.02, -s * 0.52);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = furDark;
+      ctx.lineWidth = s * 0.13;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(s * 0.11, -s * 0.2, s * 0.06, -s * 0.36);
+      ctx.stroke();
+      ctx.strokeStyle = cream;
+      ctx.lineWidth = s * 0.11;
+      ctx.beginPath();
+      ctx.moveTo(s * 0.07, -s * 0.28);
+      ctx.lineTo(s * 0.06, -s * 0.37);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // the body
   ctx.fillStyle = fur;
   api.roundRect(ctx, -bodyW / 2, bodyY, bodyW, bodyH, bodyH * 0.42);
   ctx.fill();
-  // a lighter strip down the back, so the rump reads as fur and not a flat panel
-  ctx.fillStyle = 'rgba(255,224,179,.26)';
+  // a lighter strip down the back, so the rump reads as a shape and not a panel
+  ctx.fillStyle = 'rgba(255,255,255,.16)';
   api.roundRect(ctx, -bodyW * 0.12, bodyY + bodyH * 0.16, bodyW * 0.24, bodyH * 0.6, bodyH * 0.16);
   ctx.fill();
-
-  // tail: out to the side of the rump, swinging with a wide wag
-  const wagA = Math.sin(ph * 1.7) * 0.3 + Math.sin(ph * 0.8) * 0.1;
-  ctx.save();
-  ctx.translate(bodyW * 0.3, bodyY + bodyH * 0.6);
-  ctx.rotate(-0.8 + wagA);
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = furDark;
-  ctx.lineWidth = s * 0.13;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.quadraticCurveTo(s * 0.11, -s * 0.2, s * 0.06, -s * 0.36);
-  ctx.stroke();
-  ctx.strokeStyle = cream;
-  ctx.lineWidth = s * 0.11;
-  ctx.beginPath();
-  ctx.moveTo(s * 0.07, -s * 0.28);
-  ctx.lineTo(s * 0.06, -s * 0.37);
-  ctx.stroke();
-  ctx.restore();
+  if (C.visor) {
+    // a robot's panel lines, so it reads as a machine from behind
+    ctx.strokeStyle = 'rgba(23,11,51,.35)';
+    ctx.lineWidth = Math.max(1.5, s * 0.02);
+    ctx.beginPath();
+    ctx.moveTo(-bodyW * 0.26, bodyY + bodyH * 0.34);
+    ctx.lineTo(bodyW * 0.26, bodyY + bodyH * 0.34);
+    ctx.moveTo(-bodyW * 0.26, bodyY + bodyH * 0.68);
+    ctx.lineTo(bodyW * 0.26, bodyY + bodyH * 0.68);
+    ctx.stroke();
+  }
 
   if (slide < 0.25) {
     // front legs, mostly hidden under the chest: two short stubs that step
@@ -415,19 +580,88 @@ function dogBody(ctx, api, x, y, s, st) {
   ctx.save();
   ctx.translate(0, headY);
   if (look) ctx.rotate(look);
-  ctx.fillStyle = fur;
+
+  // ears that stick up go behind the head
+  if (C.ears === 'point' || C.ears === 'bigpoint') {
+    const big = C.ears === 'bigpoint';
+    for (const side of [-1, 1]) {
+      const flap = Math.sin(ph * 1.25 + (side > 0 ? Math.PI * 0.85 : 0)) * 0.12 + (air ? -0.12 : 0);
+      ctx.save();
+      ctx.translate(side * headR * (big ? 0.72 : 0.62), -headR * (big ? 0.78 : 0.66));
+      ctx.rotate(side * (0.16 + flap));
+      ctx.fillStyle = furDark;
+      ctx.beginPath();
+      ctx.moveTo(-headR * (big ? 0.3 : 0.24), headR * 0.1);
+      ctx.lineTo(0, -headR * (big ? 0.95 : 0.62));
+      ctx.lineTo(headR * (big ? 0.3 : 0.24), headR * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  ctx.fillStyle = headCol;
   api.roundRect(ctx, -headR, -headR, headR * 2, headR * 1.9, headR * 0.75);
   ctx.fill();
-  for (const side of [-1, 1]) {
-    const flap = Math.sin(ph * 1.25 + (side > 0 ? Math.PI * 0.85 : 0)) * 0.32 + (air ? -0.4 : 0) + (slide > 0.25 ? side * 0.5 : 0);
-    ctx.save();
-    ctx.translate(side * headR * 0.85, -headR * 0.75);
-    ctx.rotate(side * (0.35 + flap));
-    ctx.fillStyle = furDark;
-    api.roundRect(ctx, -headR * 0.26, 0, headR * 0.52, headR * 0.95, headR * 0.24);
-    ctx.fill();
-    ctx.restore();
+
+  // hanging ears (dog)
+  if (C.ears === 'flop') {
+    for (const side of [-1, 1]) {
+      const flap = Math.sin(ph * 1.25 + (side > 0 ? Math.PI * 0.85 : 0)) * 0.32 + (air ? -0.4 : 0) + (slide > 0.25 ? side * 0.5 : 0);
+      ctx.save();
+      ctx.translate(side * headR * 0.85, -headR * 0.75);
+      ctx.rotate(side * (0.35 + flap));
+      ctx.fillStyle = furDark;
+      api.roundRect(ctx, -headR * 0.26, 0, headR * 0.52, headR * 0.95, headR * 0.24);
+      ctx.fill();
+      ctx.restore();
+    }
   }
+
+  // hair (boy)
+  if (C.hair) {
+    ctx.fillStyle = C.hair;
+    api.roundRect(ctx, -headR * 0.96, -headR * 1.0, headR * 1.92, headR * 0.72, headR * 0.34);
+    ctx.fill();
+    ctx.fillStyle = C.hair;
+    api.roundRect(ctx, -headR * 0.3, -headR * 1.06, headR * 0.6, headR * 0.3, headR * 0.14);
+    ctx.fill();
+  }
+
+  // antenna (robot)
+  if (C.antenna) {
+    ctx.strokeStyle = C.dark;
+    ctx.lineWidth = Math.max(2, s * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(0, -headR * 0.95);
+    ctx.lineTo(0, -headR * 1.55);
+    ctx.stroke();
+    ctx.fillStyle = C.accent;
+    api.roundRect(ctx, -headR * 0.14, -headR * 1.72, headR * 0.28, headR * 0.22, headR * 0.09);
+    ctx.fill();
+  }
+
+  // visor (robot): a light band across the head
+  if (C.visor) {
+    ctx.fillStyle = 'rgba(57,224,176,.85)';
+    api.roundRect(ctx, -headR * 0.72, -headR * 0.34, headR * 1.44, headR * 0.34, headR * 0.15);
+    ctx.fill();
+  }
+
+  // whiskers (cat)
+  if (C.whiskers) {
+    ctx.strokeStyle = 'rgba(255,255,255,.55)';
+    ctx.lineWidth = Math.max(1.2, s * 0.016);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(side * headR * 0.86, headR * (0.1 + i * 0.22));
+        ctx.lineTo(side * headR * 1.5, headR * (0.04 + i * 0.26));
+        ctx.stroke();
+      }
+    }
+  }
+
   if (Math.abs(look) > 0.1) {
     const ex = (look > 0 ? 1 : -1) * headR * 0.55;
     ctx.fillStyle = ink;
@@ -442,9 +676,12 @@ function dogBody(ctx, api, x, y, s, st) {
       ctx.fill();
     }
   }
-  ctx.fillStyle = '#ff4d6d';
-  api.roundRect(ctx, -headR * 0.85, headR * 0.55, headR * 1.7, headR * 0.32, headR * 0.14);
-  ctx.fill();
+
+  if (C.accent) {
+    ctx.fillStyle = C.accent;
+    api.roundRect(ctx, -headR * 0.85, headR * 0.55, headR * 1.7, headR * 0.32, headR * 0.14);
+    ctx.fill();
+  }
   ctx.restore();
 
   if (slide > 0.35) {
@@ -477,7 +714,8 @@ function drawDog(ctx, api, t) {
   ctx.fill();
   ctx.restore();
 
-  dogBody(ctx, api, p.x, p.y, s, {
+  charBody(ctx, api, p.x, p.y, s, {
+    kind: g.kind,
     slide: g.slide,
     air: g.air,
     stumble: g.stumble,
@@ -860,7 +1098,7 @@ function drawCue(ctx, api, o) {
     arrowDown(ctx, cx, cy, s * 0.8, '#38e8ff');
     if (o.z < 11) {
       const rp = proj(api, laneX(o.lane), 0, o.z);
-      dogBody(ctx, api, rp.x, rp.y, clamp(rp.s * 0.24, 10, 30), { slide: 1, ph: 1.2, t: api.now / 1000 });
+      charBody(ctx, api, rp.x, rp.y, clamp(rp.s * 0.24, 10, 30), { kind: g.kind, slide: 1, ph: 1.2, t: api.now / 1000 });
     }
   } else if (kind === 'block') {
     chevron(ctx, cx - s * 0.85, cy, s * 0.8, -1, '#ffd23f');
@@ -880,11 +1118,18 @@ export default {
   needs: 'pose',
   duration: DURATION,
   hasCalib: true,
+  hasChars: true,
+  quietHint: true,
   hint: 'قف قدام الكاميرا عشان أشوفك',
   instruction: '',
 
   init(api) {
-    g.phase = 'teach';
+    const saved = loadChar();
+    const forcePick = !!this.pickOnStart;
+    this.pickOnStart = false;
+    g.kind = saved || 'dog';
+    g.pickAt = 0;
+    g.phase = (!saved || forcePick) ? 'pick' : 'teach';
     g.phaseAt = 0;
     g.scroll = 0;
     g.run = 0;
@@ -930,6 +1175,12 @@ export default {
     g.dim = 0;
     g.laneWant = 1;
     g.laneAt = 0;
+    g.coins = [];
+    g.coinCount = 0;
+    g.target = TARGETS[api.level] || TARGETS.medium;
+    g.won = false;
+    g.winAt = 0;
+    g.nextCoinAt = 0;
     g.knobs = knobs(api);
     // the clock waits while he gets into frame: the stand check is setup, not
     // part of his round
@@ -944,6 +1195,11 @@ export default {
       hits: g.hits,
       score: api.score,
       lane: g.lane,
+      kind: g.kind,
+      coins: g.coinCount,
+      target: g.target,
+      won: g.won,
+      coinList: g.coins.map((c) => ({ lane: c.lane, z: Math.round(c.z * 10) / 10 })),
       dogX: Math.round(g.dogX * 100) / 100,
       dogY: Math.round(g.dogY * 100) / 100,
       air: g.air,
@@ -972,6 +1228,10 @@ export default {
 
   update(dt, api) {
     g.phaseAt += dt * 1000;
+    if (g.phase === 'pick') {
+      g.pickAt += dt;
+      return;
+    }
     if (g.flash > 0) g.flash = Math.max(0, g.flash - dt * 1.7);
     if (g.shake > 0) g.shake = Math.max(0, g.shake - dt * 2.6);
     if (g.squash > 0) g.squash = Math.max(0, g.squash - dt * 5);
@@ -1166,6 +1426,27 @@ export default {
     }
 
     if (api.now >= g.nextAt) spawn(api);
+    if (api.now >= g.nextCoinAt) spawnCoins(api);
+
+    for (let i = g.coins.length - 1; i >= 0; i--) {
+      const c = g.coins[i];
+      c.z -= sp * dt;
+      c.spin += dt * 7;
+      if (!c.taken && Math.abs(laneX(c.lane) - g.dogX) < 0.55 && Math.abs(c.z - DOG_Z) < 0.62) {
+        c.taken = true;
+        g.coinCount += 1;
+        api.tone && api.tone(1240, 0.05, 'sine', 0.05, 1);
+        const p = proj(api, laneX(c.lane), c.y, c.z);
+        sparkle(p.x, p.y, { count: 4 });
+        if (!g.won && g.coinCount >= g.target) {
+          g.won = true;
+          g.winAt = api.now;
+          api.success && api.success();
+          burst(api.w / 2, api.h * 0.4, { count: 22 });
+        }
+      }
+      if (c.taken || c.z < NEAR_Z - 1) g.coins.splice(i, 1);
+    }
 
     // obstacles come toward the camera
     for (let i = g.obstacles.length - 1; i >= 0; i--) {
@@ -1216,11 +1497,15 @@ export default {
     drawSky(ctx, api);
     drawRoad(ctx, api);
 
-    // obstacles, farthest first so nearer ones cover them
+    // obstacles and coins, farthest first so nearer things cover them
     const sorted = g.obstacles.slice().sort((a, b) => b.z - a.z);
-    for (const o of sorted) {
-      if (o.z < NEAR_Z - 1 || o.z > FAR_Z + 8) continue;
-      drawObstacle(ctx, api, o);
+    const items = [];
+    for (const o of g.obstacles) if (o.z >= NEAR_Z - 1 && o.z <= FAR_Z + 8) items.push({ z: o.z, o });
+    for (const c of g.coins) if (c.z >= NEAR_Z - 1 && c.z <= FAR_Z + 12) items.push({ z: c.z, c });
+    items.sort((a, b) => b.z - a.z);
+    for (const it of items) {
+      if (it.o) drawObstacle(ctx, api, it.o);
+      else drawCoin(ctx, api, it.c);
     }
 
     // what to do with each obstacle, announced from far away: only the nearest
@@ -1242,7 +1527,7 @@ export default {
     }
     ctx.globalAlpha = 1;
 
-    if (g.phase !== 'teach') drawDog(ctx, api, t);
+    if (g.phase !== 'teach' && g.phase !== 'pick') drawDog(ctx, api, t);
 
     ctx.restore();
 
@@ -1274,6 +1559,70 @@ export default {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(label, 14 + (tw + 28) / 2, pillY + 65);
+        ctx.restore();
+      }
+
+      // coins, and the round target he is chasing
+      const coinX = 150;
+      ctx.save();
+      ctx.font = '800 17px ' + FONT;
+      ctx.fillStyle = 'rgba(16,26,46,.62)';
+      api.roundRect(ctx, coinX, pillY, 98, 40, 20);
+      ctx.fill();
+      ctx.fillStyle = '#f0a92b';
+      ctx.beginPath();
+      ctx.ellipse(coinX + 25, pillY + 20, 8.5, 12, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffd964';
+      ctx.beginPath();
+      ctx.ellipse(coinX + 25, pillY + 20, 5, 7.5, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#fff8ec';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(g.coinCount), coinX + 86, pillY + 21);
+      ctx.restore();
+
+      const tpY = pillY + 88;
+      ctx.save();
+      ctx.font = '800 15px ' + FONT;
+      const tLabel = 'اجمع ' + g.target + ' كوين';
+      const tW = ctx.measureText(tLabel).width;
+      const tpW = Math.max(178, tW + 34);
+      ctx.fillStyle = 'rgba(16,26,46,.62)';
+      api.roundRect(ctx, 14, tpY, tpW, 48, 16);
+      ctx.fill();
+      ctx.fillStyle = g.won ? '#39e0b0' : '#fff8ec';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(g.won ? 'خلصت التحدي!' : tLabel, 14 + tpW - 16, tpY + 16);
+      const barW = tpW - 32;
+      ctx.fillStyle = 'rgba(255,248,236,.18)';
+      api.roundRect(ctx, 30, tpY + 31, barW, 9, 4.5);
+      ctx.fill();
+      const tFill = clamp(g.coinCount / g.target, 0, 1);
+      ctx.fillStyle = g.won ? '#39e0b0' : '#ffd23f';
+      api.roundRect(ctx, 30, tpY + 31, Math.max(6, barW * tFill), 9, 4.5);
+      ctx.fill();
+      ctx.restore();
+
+      // a short win moment when the target lands
+      if (g.won && api.now - g.winAt < 1900) {
+        const k = clamp((api.now - g.winAt) / 1900, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 1 - k * 0.55;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(16,26,46,.72)';
+        const bw = Math.min(w - 60, 250);
+        api.roundRect(ctx, (w - bw) / 2, h * 0.34 - 30, bw, 60, 20);
+        ctx.fill();
+        ctx.strokeStyle = '#39e0b0';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.fillStyle = '#39e0b0';
+        ctx.font = '900 22px ' + FONT;
+        ctx.fillText('كسبت ' + g.target + ' كوين!', w / 2, h * 0.34);
         ctx.restore();
       }
 
@@ -1342,6 +1691,46 @@ export default {
 
     if (g.phase === 'teach') this.drawTeach(ctx, api);
     if (g.phase === 'calib') this.drawCalib(ctx, api);
+    if (g.phase === 'pick') this.drawPick(ctx, api);
+  },
+
+  // Who he plays as: six cards in a row, the chosen one edged in green.
+  drawPick(ctx, api) {
+    const w = api.w;
+    const h = api.h;
+    const F = FONT;
+    ctx.save();
+    ctx.fillStyle = 'rgba(10,17,34,.9)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd23f';
+    ctx.font = '900 ' + Math.round(Math.min(w * 0.075, 30)) + 'px ' + F;
+    ctx.fillText('مين ييجي معاك؟', w / 2, h * 0.235);
+    ctx.fillStyle = 'rgba(255,248,236,.8)';
+    ctx.font = '800 ' + Math.round(Math.min(w * 0.042, 16)) + 'px ' + F;
+    ctx.fillText('دوس على اللي يعجبك', w / 2, h * 0.285);
+
+    for (const c of pickRects(api)) {
+      const sel = c.id === g.kind;
+      ctx.fillStyle = sel ? 'rgba(57,224,176,.16)' : 'rgba(16,26,46,.85)';
+      api.roundRect(ctx, c.x, c.y, c.w, c.h, 14);
+      ctx.fill();
+      ctx.strokeStyle = sel ? '#39e0b0' : 'rgba(255,248,236,.22)';
+      ctx.lineWidth = sel ? 3 : 1.5;
+      ctx.stroke();
+      charBody(ctx, api, c.x + c.w / 2, c.y + c.h * 0.64, c.w * 0.44, {
+        kind: c.id, ph: g.pickAt * 3.4, t: g.pickAt, slide: 0, air: false, blink: false
+      });
+      // a dark strip behind the name, so it never sits on the character's feet
+      ctx.fillStyle = 'rgba(10,17,34,.78)';
+      api.roundRect(ctx, c.x + 3, c.y + c.h - 25, c.w - 6, 22, 9);
+      ctx.fill();
+      ctx.fillStyle = sel ? '#39e0b0' : '#fff8ec';
+      ctx.font = '800 ' + Math.round(Math.min(c.w * 0.25, 13)) + 'px ' + F;
+      ctx.fillText(c.name, c.x + c.w / 2, c.y + c.h - 14);
+    }
+    ctx.restore();
   },
 
   // The stand check: a dim silhouette shows where his body needs to be, a
@@ -1553,7 +1942,7 @@ export default {
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-    dogBody(ctx, api, midX, y1 + laneH * 0.46, laneW * 0.5, { ph: 0.7, t: api.now / 1000, slide: 0, air: false });
+    charBody(ctx, api, midX, y1 + laneH * 0.46, laneW * 0.5, { kind: g.kind, ph: 0.7, t: api.now / 1000, slide: 0, air: false });
     ctx.strokeStyle = '#39e0b0';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
@@ -1633,6 +2022,30 @@ export default {
     ctx.restore();
   },
 
+  // A tap on the picker. main.js forwards stage taps for games that want them.
+  tap(x, y, api) {
+    if (g.phase !== 'pick') return;
+    for (const c of pickRects(api)) {
+      if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
+        this.pick(c.id, api);
+        return;
+      }
+    }
+  },
+
+  // Choose a character. Remembered, and it starts the round if he was picking.
+  pick(kind, api) {
+    g.kind = charCfg(kind).id;
+    saveChar(g.kind);
+    if (api && api.boop) api.boop(620);
+    if (g.phase === 'pick') {
+      g.phase = 'teach';
+      g.phaseAt = 0;
+    }
+  },
+
+  chars() { return CHARS.map((c) => c.id); },
+
   // Re-run the stand check mid-round, from the button in the HUD: no restart,
   // no lost score, and the clock waits while he lines up again.
   recalibrate(api) {
@@ -1663,13 +2076,25 @@ export default {
     if (api && api.holdClock) api.holdClock(false);
   },
 
+  // The round is judged on the coin target, not on the distance score, so a
+  // child always has something to win. Coins are a clean number, ready to be
+  // persisted later without changing this shape.
   result(score) {
-    const stars = score >= 14 ? 3 : score >= 8 ? 2 : 1;
+    const coins = g.coinCount;
+    const target = g.target;
+    const won = coins >= target;
+    const stars = won ? 3 : coins >= Math.round(target * 0.6) ? 2 : 1;
     return {
       stars,
-      title: stars === 3 ? 'عدّاء شاطر!' : stars === 2 ? 'حلو أوي!' : 'لعب حلو!',
-      big: String(score),
-      unit: 'نقطة'
+      title: won ? 'كسبت التحدي!' : stars === 2 ? 'قربت أوي!' : 'لعب حلو!',
+      big: String(coins),
+      unit: 'كوين',
+      badge: won ? 'كسبت ' + target + ' كوين' : '',
+      lines: [
+        { label: 'كوين', value: coins + ' من ' + target },
+        { label: 'مسافة', value: Math.round(g.metres) + ' متر' },
+        { label: 'عوائق عدّيتها', value: String(g.dodges) }
+      ]
     };
   }
 };
