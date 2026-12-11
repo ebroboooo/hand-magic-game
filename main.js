@@ -532,6 +532,13 @@ function tapTool(id) {
   if (t && t.onTap) t.onTap();
 }
 
+// how many coins a point is worth in each game, so one full round is worth
+// about the same everywhere and the single purse means something
+const COIN_SCALE = {
+  fruit: 1.6, balloons: 1.6, jump: 1.6, star: 1.5,
+  letters: 4, count: 2.5, dance: 0.25, dog: 1, duel: 1
+};
+
 /* ---------------- the purse ----------------
    One coin balance for the whole hub, saved on the device. Any game that
    awards coins feeds it through api.wallet.add(n); the hub and the results
@@ -700,13 +707,27 @@ function drawCalib(ctx, p) {
   ctx.fillStyle = calib.ok ? '#39e0b0' : '#ffd23f';
   ctx.font = '900 40px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
   ctx.fillText(calib.ok ? 'تمام' : Math.round(p * 100) + '%', cx, cy);
-  ctx.fillStyle = '#fff8ec';
-  ctx.font = '800 22px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
-  ctx.fillText(calib.ok ? 'قست جسمك' : calib.msg, cx, cy + r + 52);
+  // the instruction is the only thing telling him to step back, so it is wrapped
+  // to the screen width instead of being clipped at the edges
+  const maxW = Math.max(200, w - 40);
+  const drawLines = (text, size, weight, color, top) => {
+    ctx.font = weight + ' ' + size + 'px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
+    const words = String(text).split(' ');
+    const lines = [];
+    let line = '';
+    for (const word of words) {
+      const test = line ? line + ' ' + word : word;
+      if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = word; }
+      else line = test;
+    }
+    if (line) lines.push(line);
+    ctx.fillStyle = color;
+    lines.forEach((ln, i) => ctx.fillText(ln, cx, top + i * (size + 8)));
+    return lines.length;
+  };
+  const n1 = drawLines(calib.ok ? 'قست جسمك' : calib.msg, 22, '800', '#fff8ec', cy + r + 44);
   if (!calib.ok) {
-    ctx.fillStyle = 'rgba(255,248,236,.75)';
-    ctx.font = '700 16px "SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
-    ctx.fillText('خلي جسمك كله في الشاشة وابعد خطوة لورا', cx, cy + r + 88);
+    drawLines('خلي جسمك كله في الشاشة وابعد خطوة لورا', 16, '700', 'rgba(255,248,236,.78)', cy + r + 44 + n1 * 30 + 14);
   }
   ctx.restore();
 }
@@ -957,7 +978,10 @@ function endGame() {
   } else if (g && g.scored === false) {
     earned = 0;
   } else {
-    earned = Math.max(0, Math.round(Number(S.score) || 0));
+    // one scale per game, so a full round is worth roughly 20 to 30 coins
+    // whatever the game counts internally (dance scores out of 100, letters 5)
+    const scale = COIN_SCALE[(g && g.id) || ''] || 1;
+    earned = Math.min(30, Math.max(0, Math.round((Number(S.score) || 0) * scale)));
   }
   const total = earned > 0 ? purseAdd(earned) : purseGet();
   const hasCoinRow = (res.lines || []).some((ln) => String(ln.label || '').indexOf('كوين') >= 0);
@@ -1139,7 +1163,8 @@ function loop(ts) {
     }
     core.updateParts(dt);
     core.drawParts(ctx);
-    drawInstruction(ctx);
+    // the teach card waits until he is measured, so the calibration screen is clean
+    if (!S.calibOn) drawInstruction(ctx);
 
     const missing = S.game.needs === 'pose'
       ? !(S.pose && S.pose.visible)
