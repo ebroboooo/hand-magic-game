@@ -37,7 +37,7 @@ export default {
 
   update(dt, api) {
     const now = api.now;
-    g.speed = 1 + api.elapsed / 45;
+    g.speed = (1 + api.elapsed / 45) * ((api.diff && api.diff.star && api.diff.star.speed) || 1);
 
     // the star hops to a new target every so often, easing towards it
     if (!g.target || now > g.nextMoveAt) {
@@ -67,7 +67,7 @@ export default {
     if (Math.random() < 0.55) sparkle(st.x + rand(-14, 14), st.y + rand(-14, 14), { count: 1 });
 
     const hand = api.hand;
-    if (hand && Math.hypot(hand.x - st.x, hand.y - st.y) < CATCH_R) {
+    if (hand && Math.hypot(hand.x - st.x, hand.y - st.y) < CATCH_R * ((api.diff && api.diff.star && api.diff.star.catch) || 1)) {
       api.add(1);
       burst(st.x, st.y, { colors: ['#ffd23f', '#fff8ec', '#ff4d8d'], count: 18, power: 1.2 });
       api.success();
