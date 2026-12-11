@@ -9,12 +9,14 @@ import mirror from './games/mirror.js';
 import letters from './games/letters.js';
 import star from './games/star.js';
 import draw from './games/draw.js';
+import dance from './games/dance.js';
+import duel from './games/duel.js';
 
 const VISION_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
-const GAMES = [fruit, balloons, jump, counting, mirror, letters, star, draw];
+const GAMES = [fruit, balloons, jump, counting, mirror, letters, star, draw, dance, duel];
 
 // One plain instruction line per game, shown for the first seconds of a round
 // so a child or a parent knows what to do without guessing.
@@ -26,7 +28,9 @@ const INSTRUCTIONS = {
   mirror: 'حرّك إيدك والعب بالقبعات والألوان والنجوم',
   letters: 'امشي بصبعك على النقطة اللي بتنور لحد ما تكمّل الحرف',
   star: 'لحق النجمة بإيدك وامسكها',
-  draw: 'ارسم بصبعك في الهوا، واختار الأداة من الشريط اللي تحت'
+  draw: 'ارسم بصبعك في الهوا، واختار الأداة من الشريط اللي تحت',
+  dance: 'قلّد الأفاتار: بص على الحركة اللي بيعملها واعملها بإيدك أو بجسمك',
+  duel: 'لاعبين على شاشة واحدة: انط فوق الصاروخ واتخبى من الإكس. أول واحد يوصل ١٠ يكسب'
 };
 const INSTRUCTION_MS = 5600;
 
@@ -57,7 +61,9 @@ const DIFFICULTY = {
     fruit: { hit: 1.25, every: 1.35, speed: 0.75 },
     balloons: { hit: 1.25, every: 1.35 },
     star: { catch: 1.25, speed: 0.7 },
-    count: { dwell: 1.35, max: 3 }
+    count: { dwell: 1.35, max: 3 },
+    dance: { tolerance: 1.35, beats: 8 },
+    duel: { approach: 2.4, gap: 0.85, speed: 0.5 }
   },
   medium: {
     label: 'متوسط',
@@ -66,7 +72,9 @@ const DIFFICULTY = {
     fruit: { hit: 1, every: 1, speed: 1 },
     balloons: { hit: 1, every: 1 },
     star: { catch: 1, speed: 1 },
-    count: { dwell: 1, max: 4 }
+    count: { dwell: 1, max: 4 },
+    dance: { tolerance: 1, beats: 6 },
+    duel: { approach: 1.8, gap: 0.6, speed: 1 }
   },
   hard: {
     label: 'صعب',
@@ -75,7 +83,9 @@ const DIFFICULTY = {
     fruit: { hit: 0.8, every: 0.72, speed: 1.3 },
     balloons: { hit: 0.8, every: 0.72 },
     star: { catch: 0.8, speed: 1.35 },
-    count: { dwell: 0.7, max: 5 }
+    count: { dwell: 0.7, max: 5 },
+    dance: { tolerance: 0.75, beats: 4 },
+    duel: { approach: 1.35, gap: 0.4, speed: 1.4 }
   }
 };
 const LEVELS = ['easy', 'medium', 'hard'];
@@ -166,6 +176,7 @@ const S = {
   primary: null,
   lastHandAt: 0,
   pose: null,
+  poses: [],
   poseErr: '',
   handReady: false,
   poseReady: false,
@@ -281,7 +292,7 @@ async function loadPoseModel() {
   const opts = (delegate) => ({
     baseOptions: { modelAssetPath: POSE_MODEL, delegate },
     runningMode: 'VIDEO',
-    numPoses: 1,
+    numPoses: 2,
     outputSegmentationMasks: false,
     minPoseDetectionConfidence: 0.45,
     minPosePresenceConfidence: 0.45,
@@ -343,28 +354,10 @@ function detectHands(now) {
   S.primary = S.hands[0];
 }
 
-const poseTracker = createPoseTracker();
+const poseTrackers = [createPoseTracker(), createPoseTracker()];
 
-function detectPose(now) {
-  if (!poseLandmarker || cam.readyState < 2 || !cam.videoWidth) return;
-  if (cam.currentTime === S.lastPoseTime) return;
-  S.lastPoseTime = cam.currentTime;
-  let res = null;
-  try {
-    res = poseLandmarker.detectForVideo(cam, now);
-  } catch (e) {
-    return;
-  }
-  const lms = res && res.landmarks && res.landmarks[0];
-  if (!lms) {
-    if (S.pose && performance.now() - S.pose.at > 600) {
-      S.pose = { ...S.pose, visible: false, action: 'stand', framing: 'none', at: performance.now() };
-    }
-    return;
-  }
-  const p = poseTracker.step(lms, performance.now());
-  if (!p) return;
-  S.pose = {
+function poseFromLandmarks(lms, p) {
+  return {
     visible: true,
     action: p.action,
     jumpAmt: p.jumpAmt,
@@ -379,6 +372,31 @@ function detectPose(now) {
     hip: core.mapPoint((lms[23].x + lms[24].x) / 2, (lms[23].y + lms[24].y) / 2),
     points: lms.map((q) => core.mapPoint(q.x, q.y))
   };
+}
+
+function detectPose(now) {
+  if (!poseLandmarker || cam.readyState < 2 || !cam.videoWidth) return;
+  if (cam.currentTime === S.lastPoseTime) return;
+  S.lastPoseTime = cam.currentTime;
+  let res = null;
+  try {
+    res = poseLandmarker.detectForVideo(cam, now);
+  } catch (e) {
+    return;
+  }
+  const found = (res && res.landmarks) || [];
+  if (!found.length) {
+    if (S.pose && performance.now() - S.pose.at > 600) {
+      S.pose = { ...S.pose, visible: false, action: 'stand', framing: 'none', at: performance.now() };
+      S.poses = [];
+    }
+    return;
+  }
+  S.poses = found.slice(0, 2).map((lms, i) => {
+    const p = poseTrackers[i].step(lms, performance.now());
+    return p ? poseFromLandmarks(lms, p) : null;
+  }).filter(Boolean);
+  S.pose = S.poses[0] || null;
 }
 
 /* ---------------- HUD ---------------- */
@@ -461,6 +479,7 @@ const api = {
   get hands() { return S.hands; },
   get hand() { return S.primary; },
   get pose() { return S.pose; },
+  get poses() { return S.poses; },
   get score() { return S.score; },
   get level() { return level; },
   get diff() { return DIFFICULTY[level] || DIFFICULTY.easy; },
@@ -559,8 +578,9 @@ async function startGame(game) {
 
   if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
   S.game = game;
-  poseTracker.reset();
+  poseTrackers.forEach((t) => t.reset());
   S.pose = null;
+  S.poses = [];
   S.score = 0;
   S.duration = game.duration ?? 60;
   S.timeLeft = S.duration;
@@ -852,6 +872,16 @@ if (TEST) {
     setHand(x, y) { S.virtual.hand = { x, y }; },
     clearHand() { S.virtual.hand = null; },
     setPose(action) { S.virtual.pose = action ? { action } : null; },
+    // drive the real pose pipeline from synthetic landmarks (up to two bodies)
+    setLandmarks(arr) {
+      const found = (arr || []).slice(0, 2);
+      S.poses = found.map((lms, i) => {
+        const p = poseTrackers[i].step(lms, performance.now());
+        return p ? poseFromLandmarks(lms, p) : null;
+      }).filter(Boolean);
+      S.pose = S.poses[0] || null;
+      return S.poses.length;
+    },
     endNow: () => endGame(),
     again: () => startGame(S.game),
     tapTool: (id) => tapTool(id),
