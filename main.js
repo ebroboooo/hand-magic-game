@@ -4,6 +4,7 @@ import { createPoseTracker } from './pose.js';
 import fruit from './games/fruit.js';
 import balloons from './games/balloons.js';
 import jump from './games/jump.js';
+import dog from './games/dog.js';
 import counting from './games/count.js';
 import mirror from './games/mirror.js';
 import letters from './games/letters.js';
@@ -16,7 +17,7 @@ const VISION_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.1
 const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
-const GAMES = [fruit, balloons, jump, counting, mirror, letters, star, draw, dance, duel];
+const GAMES = [fruit, balloons, jump, dog, counting, mirror, letters, star, draw, dance, duel];
 
 // One plain instruction line per game, shown for the first seconds of a round
 // so a child or a parent knows what to do without guessing.
@@ -41,6 +42,7 @@ const ICONS = {
   fruit: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M24 15c-6-4-14-1-14 9 0 8 6 14 10 14 2 0 3-1 4-1s2 1 4 1c4 0 10-6 10-14 0-10-8-13-14-9z" fill="#ff4d4d"/><path d="M24 15c0-5 3-8 7-9" stroke="#7bd66b" stroke-width="3" fill="none" stroke-linecap="round"/><ellipse cx="18" cy="21" rx="3" ry="4.5" fill="#fff" opacity=".35"/></svg>',
   balloons: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><ellipse cx="24" cy="18" rx="11" ry="13" fill="#ff4d8d"/><path d="M24 31l-3.5 4h7z" fill="#ff4d8d"/><path d="M24 35c5 3-5 5 0 9" stroke="#fff8ec" stroke-width="2" fill="none" stroke-linecap="round"/><ellipse cx="20" cy="13" rx="3" ry="4" fill="#fff" opacity=".5"/></svg>',
   jump: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M13 29l4-10 10-4 9 6-2 12-13 4z" fill="#ff9f45"/><path d="M17 21l9 5 5-6" stroke="#a8531a" stroke-width="2.4" fill="none" stroke-linejoin="round" opacity=".55"/><path d="M24 5v8M15 9l4 6M33 9l-4 6" stroke="#ffd23f" stroke-width="3.2" stroke-linecap="round"/></svg>',
+  dog: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M11 27c0-5 4-8 9-8h9l5-5 3 3-3 4 3 3-4 3H20c-4 0-6 2-6 4z" fill="#e8a34a"/><path d="M29 19l4-6 4 2-3 6z" fill="#c9822f"/><path d="M14 30l-4 9M20 30l-2 10M30 30l4 9M36 29l6 8" stroke="#c9822f" stroke-width="3.4" stroke-linecap="round"/><rect x="33" y="15" width="2.6" height="3" rx="1.2" fill="#4a2b12"/><path d="M8 22c-3-2-5-1-6 1" stroke="#c9822f" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M24 4l1.6 3.4 3.4 1.6-3.4 1.6L24 14l-1.6-3.4L19 9l3.4-1.6z" fill="#ffd23f"/></svg>',
   count: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><rect x="7" y="7" width="34" height="34" rx="9" fill="#39b6ff"/><circle cx="18" cy="18" r="3.6" fill="#fff"/><circle cx="30" cy="18" r="3.6" fill="#fff"/><circle cx="24" cy="24" r="3.6" fill="#fff"/><circle cx="18" cy="30" r="3.6" fill="#fff"/><circle cx="30" cy="30" r="3.6" fill="#fff"/></svg>',
   mirror: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><ellipse cx="24" cy="19" rx="12" ry="14" fill="#c084fc"/><ellipse cx="24" cy="19" rx="8" ry="10" fill="#ede9fe" opacity=".8"/><path d="M24 33v10" stroke="#8b5cf6" stroke-width="5.5" stroke-linecap="round"/></svg>',
   letters: '<svg viewBox="0 0 48 48" style="' + ICON_STYLE + '"><path d="M33 7l8 8-21 21-10 3 3-10z" fill="#39e0b0"/><path d="M33 7l8 8-4.5 4.5-8-8z" fill="#fff8ec"/><path d="M10 39l3-10 7 7z" fill="#ffd23f"/></svg>',
@@ -58,6 +60,7 @@ const DIFFICULTY = {
   easy: {
     label: 'سهل',
     jump: { approach: 2.4, gap: 0.75, speed: 0.5 },
+    dog: { approach: 2.4, gap: 0.75, speed: 0.75 },
     letters: { radius: 1.3, dwell: 1.4 },
     fruit: { hit: 1.25, every: 1.35, speed: 0.75 },
     balloons: { hit: 1.25, every: 1.35 },
@@ -69,6 +72,7 @@ const DIFFICULTY = {
   medium: {
     label: 'متوسط',
     jump: { approach: 1.8, gap: 0.5, speed: 1 },
+    dog: { approach: 1.8, gap: 0.5, speed: 1 },
     letters: { radius: 1, dwell: 1 },
     fruit: { hit: 1, every: 1, speed: 1 },
     balloons: { hit: 1, every: 1 },
@@ -80,6 +84,7 @@ const DIFFICULTY = {
   hard: {
     label: 'صعب',
     jump: { approach: 1.35, gap: 0.35, speed: 1.4 },
+    dog: { approach: 1.35, gap: 0.35, speed: 1.3 },
     letters: { radius: 0.78, dwell: 0.62 },
     fruit: { hit: 0.8, every: 0.72, speed: 1.3 },
     balloons: { hit: 0.8, every: 0.72 },
