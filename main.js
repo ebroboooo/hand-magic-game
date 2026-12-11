@@ -525,6 +525,12 @@ function purseGet() {
 }
 function pursePaint() {
   const n = purseGet();
+  // a balance that got mangled on the device (bad string, negative) is repaired
+  // to a clean number instead of being carried around
+  try {
+    const raw = localStorage.getItem(PURSE_KEY);
+    if (raw !== null && raw !== String(n)) localStorage.setItem(PURSE_KEY, String(n));
+  } catch (e) {}
   const a = $('purseN');
   if (a) a.textContent = String(n);
   return n;
@@ -766,15 +772,39 @@ function endGame() {
       stats.appendChild(row);
     });
   }
-  // coins earned this round feed the one purse, and the total is shown next to them
-  const earned = Math.max(0, Math.round(Number(res.coins) || 0));
-  const total = earned ? purseAdd(earned) : purseGet();
+  // ---- coins for the shared purse ----
+  // A game can report its own coin count (the runner does, they are real coins on
+  // the road). Every other game earns one coin for each thing it already scores,
+  // so the purse is fed by all of them without touching how they play. A game
+  // with no scoring earns nothing and writes nothing.
+  let earned;
+  if (res.coins != null && Number.isFinite(Number(res.coins))) {
+    earned = Math.max(0, Math.round(Number(res.coins)));
+  } else if (g && g.scored === false) {
+    earned = 0;
+  } else {
+    earned = Math.max(0, Math.round(Number(S.score) || 0));
+  }
+  const total = earned > 0 ? purseAdd(earned) : purseGet();
+  const hasCoinRow = (res.lines || []).some((ln) => String(ln.label || '').indexOf('كوين') >= 0);
+  if (stats && !hasCoinRow) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const k = document.createElement('span');
+    k.textContent = 'كوين الجولة';
+    const v = document.createElement('b');
+    v.textContent = earned > 0 ? '+' + earned + ' كوين' : 'مفيش';
+    row.appendChild(k);
+    row.appendChild(v);
+    stats.appendChild(row);
+  }
   const pl = $('endPurse');
   if (pl) {
-    pl.textContent = earned
+    pl.textContent = earned > 0
       ? 'المحفظة: ' + total + ' كوين (+' + earned + ' النهارده)'
       : 'المحفظة: ' + total + ' كوين';
   }
+  pursePaint();
   const pb = $('btnPick');
   if (pb) pb.style.display = g && g.hasChars ? '' : 'none';
   show('scr-end');
