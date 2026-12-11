@@ -95,17 +95,27 @@ const DIFFICULTY = {
   }
 };
 const LEVELS = ['easy', 'medium', 'hard'];
+const LEVEL_KEY = 'hm-level';
 let level = 'easy';
 try {
-  const saved = sessionStorage.getItem('hm-level');
+  const saved = localStorage.getItem(LEVEL_KEY) || sessionStorage.getItem(LEVEL_KEY);
   if (saved && DIFFICULTY[saved]) level = saved;
 } catch (e) { /* private mode */ }
 
-function setLevel(id) {
+function setLevel(id, quiet) {
   if (!DIFFICULTY[id]) return;
   level = id;
-  try { sessionStorage.setItem('hm-level', id); } catch (e) { /* ignore */ }
+  // saved on the device, so it survives a reload and a relaunch of the app
+  try { localStorage.setItem(LEVEL_KEY, id); } catch (e) { /* ignore */ }
+  try { sessionStorage.setItem(LEVEL_KEY, id); } catch (e) { /* ignore */ }
   syncLevelUI();
+  if (!quiet) toast('الصعوبة: ' + DIFFICULTY[id].label);
+}
+// the pill inside a round cycles through the levels, so it can be changed
+// without leaving the game
+function cycleLevel() {
+  const i = LEVELS.indexOf(level);
+  setLevel(LEVELS[(i + 1) % LEVELS.length]);
 }
 
 function styleLevelButtons() {
@@ -144,7 +154,7 @@ function buildLevelBar() {
     b.type = 'button';
     b.dataset.level = id;
     b.textContent = DIFFICULTY[id].label;
-    b.style.cssText = 'border:0;border-radius:999px;padding:9px 18px;font:inherit;font-weight:800;font-size:17px;background:transparent;color:#fff8ec;cursor:pointer';
+    b.style.cssText = 'border:0;border-radius:999px;padding:11px 22px;min-width:82px;font:inherit;font-weight:900;font-size:18px;background:transparent;color:#fff8ec;cursor:pointer;touch-action:manipulation';
     b.addEventListener('click', () => setLevel(id));
     bar.appendChild(b);
   });
@@ -156,10 +166,15 @@ function buildLevelBar() {
 function buildLevelPill() {
   const hud = document.getElementById('hud');
   if (!hud || document.getElementById('levelPill')) return;
-  const pill = document.createElement('div');
+  // a real button, because a child taps whatever looks like a button: tapping
+  // this one moves the running round to the next level
+  const pill = document.createElement('button');
+  pill.type = 'button';
   pill.id = 'levelPill';
   pill.className = 'pill';
-  pill.style.cssText = 'inset-inline-start:50%;transform:translateX(-50%);font-size:14px;padding:6px 12px;opacity:.9';
+  pill.setAttribute('aria-label', 'غيّر الصعوبة');
+  pill.style.cssText = 'inset-inline-start:50%;transform:translateX(-50%);font-size:15px;font-weight:900;padding:8px 16px;opacity:.95;pointer-events:auto;border:1.5px solid rgba(255,210,63,.6);cursor:pointer;touch-action:manipulation';
+  pill.addEventListener('click', (e) => { e.stopPropagation(); cycleLevel(); });
   hud.appendChild(pill);
   syncLevelUI();
 }
