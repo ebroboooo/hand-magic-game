@@ -1,5 +1,7 @@
 import { sparkle, TAU, EMOJI_FONT } from '../core.js';
 
+let API = null; // the shared api, so a stamp draws a shape instead of a glyph
+
 const COLORS = ['#ffd23f', '#ff4d8d', '#39e0b0', '#39b6ff', '#c084fc'];
 const DURATION = 60;
 const DWELL = 0.75;
@@ -85,12 +87,8 @@ function drawSegment(s, a, b, c) {
 }
 
 function stampEmoji(c, ch, x, y, size) {
-  c.save();
-  c.font = `${size}px ${EMOJI_FONT}`;
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.fillText(ch, x, y);
-  c.restore();
+  // drawn through the shared glyph table: never a text character on the canvas
+  if (API && API.emoji) API.emoji(c, ch, x, y, size, { shadow: false });
 }
 
 // draw a whole stroke again (used when the layer is recreated on a resize)
@@ -196,6 +194,7 @@ export default {
   tools: (api) => tools(api),
 
   init(api) {
+    API = api;
     g.strokes.length = 0;
     g.mode = 'pen';
     g.colorIdx = 0;
