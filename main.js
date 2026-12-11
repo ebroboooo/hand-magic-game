@@ -173,7 +173,9 @@ function buildLevelPill() {
   pill.id = 'levelPill';
   pill.className = 'pill';
   pill.setAttribute('aria-label', 'غيّر الصعوبة');
-  pill.style.cssText = 'inset-inline-start:50%;transform:translateX(-50%);font-size:15px;font-weight:900;padding:8px 16px;opacity:.95;pointer-events:auto;border:1.5px solid rgba(255,210,63,.6);cursor:pointer;touch-action:manipulation';
+  // physical left, not inset-inline-start: in RTL that resolves to right:50% and
+  // translateX(-50%) then pushed the pill off the left edge (clipped at 360)
+  pill.style.cssText = 'left:50%;right:auto;transform:translateX(-50%);font-size:15px;font-weight:900;padding:8px 16px;opacity:.95;pointer-events:auto;border:1.5px solid rgba(255,210,63,.6);cursor:pointer;touch-action:manipulation';
   pill.addEventListener('click', (e) => { e.stopPropagation(); cycleLevel(); });
   hud.appendChild(pill);
   syncLevelUI();
@@ -536,8 +538,8 @@ function tapTool(id) {
 // about the same everywhere and the single purse means something
 const COIN_SCALE = {
   fruit: 1.6, balloons: 1.6, jump: 1.6, star: 1.5,
-  letters: 4, count: 2.5, dance: 0.25, dog: 1, duel: 1,
-  draw: 0.05, mirror: 2.5
+  letters: 4, count: 2.5, dog: 1, duel: 1,
+  draw: 0.07, mirror: 1, dance: 0.35
 };
 
 /* ---------------- the purse ----------------
@@ -975,7 +977,7 @@ function endGame() {
   // with no scoring earns nothing and writes nothing.
   let earned;
   if (res.coins != null && Number.isFinite(Number(res.coins))) {
-    earned = Math.max(0, Math.round(Number(res.coins)));
+    earned = Math.min(30, Math.max(0, Math.round(Number(res.coins))));
   } else if (res.coinBase != null && Number.isFinite(Number(res.coinBase))) {
     // games that keep their own counter (draw, mirror) report it here: the score
     // HUD stays hidden, and the one scale table still decides the payout
@@ -1294,6 +1296,8 @@ if (TEST) {
     again: () => startGame(S.game),
     tapTool: (id) => tapTool(id),
     debugState: () => (S.game && S.game.debug ? S.game.debug(api) : null),
+    // a test can ask the running game to show a specific letter
+    forceLetter: (ch) => (S.game && S.game.setLetter ? S.game.setLetter(ch, api) : null),
     timeLeft(sec) { S.startAt = performance.now() - (S.duration - sec) * 1000; },
     begin: () => begin()
   };
