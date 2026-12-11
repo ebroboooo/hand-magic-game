@@ -45,6 +45,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#170b33;
 #hud.on .hudbtn{display:flex}
 #fsBtn{inset-inline-start:14px}
 #homeBtn{inset-inline-end:14px}
+#recalBtn{inset-inline-start:138px;display:none}
+#hud.on #recalBtn.avail{display:flex}
 
 /* ---------- screens ---------- */
 .screen{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;
