@@ -1059,7 +1059,7 @@ function endGame(opts) {
   const zeroRound = !(Number(S.score) > 0) &&
     !(res.coins != null && Number(res.coins) > 0) &&
     !(res.coinBase != null && Number(res.coinBase) > 0);
-  if (zeroRound) res = { ...res, stars: 0 };
+  if (zeroRound) res = { ...res, stars: 0, title: 'مفيش نقط المرة دي' };
   // stars as inline SVG: no emoji anywhere in the UI
   const starPath = 'M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.6 6.1 20.7l1.2-6.6L2.5 9.5l6.6-.9z';
   let starHtml = '';
@@ -1124,8 +1124,10 @@ function endGame(opts) {
   const scoredSomething = (Number(S.score) || 0) > 0 ||
     (res.coins != null && Number(res.coins) > 0) ||
     (res.coinBase != null && Number(res.coinBase) > 0);
+  // Coins follow what was actually scored. There is no floor for turning up: a
+  // weak round pays a few, a good one pays up to 30, and nothing pays nothing.
   if (!scoredSomething) earned = 0;
-  else if (!early && paysCoins) earned = Math.min(30, Math.max(20, earned));
+  else if (!paysCoins) earned = 0;
 
   const total = earned > 0 ? purseAdd(earned) : purseGet();
   const hasCoinRow = (res.lines || []).some((ln) => String(ln.label || '').indexOf('كوين') >= 0);
