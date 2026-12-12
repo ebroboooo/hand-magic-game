@@ -210,12 +210,37 @@ function capture(api) {
   return true;
 }
 
-// Is the player's chest still under the X in the photo? The face of the X is
-// the square it is drawn on, so this is the same box the player sees.
-function chestUnderX(chest, x) {
-  if (!chest) return false;
-  const half = x.size * 0.46;
-  return Math.abs(chest.x - x.x) <= half && Math.abs(chest.y - x.y) <= half;
+// The body the photo is judged on: nose, shoulders and hips, i.e. the trunk a
+// player can actually move out of the way. Built at the moment of the capture.
+function trunkBox(p) {
+  if (!p || !p.visible || !p.points || p.points.length < 25) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, n = 0;
+  for (const i of [0, 11, 12, 23, 24]) {
+    const q = p.points[i];
+    if (!q || !(q.visibility > 0.35)) continue;
+    if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) continue;
+    if (q.x < x0) x0 = q.x;
+    if (q.x > x1) x1 = q.x;
+    if (q.y < y0) y0 = q.y;
+    if (q.y > y1) y1 = q.y;
+    n++;
+  }
+  if (n < 3 || !(x1 - x0 > 8) || !(y1 - y0 > 8)) return null;
+  return { x0: x0 - 4, y0: y0 - 4, x1: x1 + 4, y1: y1 + 4, w: (x1 - x0) + 8, h: (y1 - y0) + 8 };
+}
+
+// How much of the X the trunk is still under in the photo. The X is fixed where
+// it landed, so any real overlap means the player did not get out of it: the
+// picture and the score have to say the same thing.
+function trunkUnderX(box, x) {
+  if (!box) return 0;
+  const s = x.size;
+  const ax0 = x.x - s / 2, ax1 = x.x + s / 2;
+  const ay0 = x.y - s / 2, ay1 = x.y + s / 2;
+  const ix = Math.min(ax1, box.x1) - Math.max(ax0, box.x0);
+  const iy = Math.min(ay1, box.y1) - Math.max(ay0, box.y0);
+  if (ix <= 0 || iy <= 0) return 0;
+  return (ix * iy) / (s * s);
 }
 
 /* ---------------- one countdown ---------------- */
@@ -260,15 +285,14 @@ function judge(api) {
   g.photoNo += 1;
   g.photoAt = api.now;
   for (let l = 0; l < 2; l++) {
-    const chest = chestOf(g.lanes[l]);
-    const box = bodyBox(g.lanes[l]);
+    const box = trunkBox(g.lanes[l]);
     let dodged = 0;
     let hit = 0;
     for (const x of g.xs) {
       if (x.lane !== l) continue;
       x.judged = true;
-      if (!box || !chest) { x.escaped = false; x.hit = false; continue; }
-      if (chestUnderX(chest, x)) { x.hit = true; hit++; } else { x.escaped = true; dodged++; }
+      if (!box) { x.escaped = false; x.hit = false; continue; }
+      if (trunkUnderX(box, x) > 0.05) { x.hit = true; hit++; } else { x.escaped = true; dodged++; }
     }
     g.round[l] = dodged * POINTS;
     g.scores[l] += g.round[l];
@@ -508,7 +532,7 @@ function drawPhotoCard(ctx, api, done) {
   ctx.font = '800 ' + Math.round(Math.min(w * 0.04, 16)) + 'px ' + FONT;
   ctx.fillStyle = 'rgba(255,248,236,.92)';
   const say = (l) => {
-    const box = bodyBox(g.lanes[l]);
+    const box = trunkBox(g.lanes[l]);
     if (!box) return 'مش شايفينك';
     const hits = g.xs.filter((x) => x.lane === l && x.hit).length;
     return hits ? 'اتضربت ' + hits : 'عدّيت كله';
@@ -590,6 +614,7 @@ export default {
       owners: [!!g.lanes[0], !!g.lanes[1]],
       captureOk: g.captureOk,
       xsList: g.xs.map((x) => ({ lane: x.lane, x: Math.round(x.x), y: Math.round(x.y), s: Math.round(x.size), hit: x.hit })),
+      trunk: g.lanes.map((p) => { const b = trunkBox(p); return b ? { x0: Math.round(b.x0), y0: Math.round(b.y0), x1: Math.round(b.x1), y1: Math.round(b.y1) } : null; }),
       boxes: g.lanes.map((p) => { const b = bodyBox(p); return b ? { x0: Math.round(b.x0), y0: Math.round(b.y0), x1: Math.round(b.x1), y1: Math.round(b.y1) } : null; }),
       xsPerPlayer: g.knobs.xs,
       card: !!g.card,
