@@ -219,7 +219,8 @@ const S = {
   toolRects: [],
   hiddenAt: 0,
   lastFrameAt: 0,
-  virtual: { hand: null, pose: null, lms: null }
+  virtual: { hand: null, pose: null, lms: null },
+  loadAbort: null
 };
 
 let handLandmarker = null;
@@ -325,17 +326,92 @@ async function startCamera() {
 }
 
 /* ---------------- models ---------------- */
+// The pose and hand models are a few megabytes from a CDN. Downloading them used
+// to show a spinner with no end: a slow or blocked connection left the app on
+// "بنجهّب اللعبة" for a minute and a half. Now the bytes are counted, the bar
+// moves for real, there is a cancel button, and a download that stalls gives up
+// with a retry instead of hanging.
+const MODEL_TIMEOUT_MS = 45000;
+
+function ensureLoadUI() {
+  const scr = $('scr-loading');
+  if (!scr || $('loadBar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'loadBar';
+  bar.style.cssText = 'width:min(74vw,320px);height:12px;border-radius:999px;background:rgba(255,255,255,.18);overflow:hidden;margin:6px auto 0';
+  const fill = document.createElement('div');
+  fill.id = 'loadFill';
+  fill.style.cssText = 'height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#39e0b0,#ffd23f);transition:width .18s linear';
+  bar.appendChild(fill);
+  const btn = document.createElement('button');
+  btn.id = 'btnCancelLoad';
+  btn.type = 'button';
+  btn.textContent = 'إلغاء';
+  btn.style.cssText = 'margin-top:16px;padding:12px 26px;border:1.5px solid rgba(255,248,236,.5);border-radius:999px;background:transparent;color:#fff8ec;font:800 17px inherit;cursor:pointer;touch-action:manipulation';
+  btn.addEventListener('click', () => {
+    if (S.loadAbort) { try { S.loadAbort.abort(); } catch (e) {} }
+    openMenu();
+  });
+  scr.appendChild(bar);
+  scr.appendChild(btn);
+}
+
+function loadProgress(p, text) {
+  ensureLoadUI();
+  const fill = $('loadFill');
+  const t = $('loadingText');
+  const pct = Math.max(0, Math.min(1, p));
+  if (fill) fill.style.width = Math.round(pct * 100) + '%';
+  if (t && text) t.textContent = text;
+}
+
+function withTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(label || 'timeout')), ms);
+    promise.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+async function fetchBytes(url, onProgress) {
+  const res = await fetch(url, { signal: S.loadAbort ? S.loadAbort.signal : undefined });
+  if (!res.ok) throw new Error('model ' + res.status);
+  const total = Number(res.headers.get('content-length')) || 0;
+  if (!res.body || !res.body.getReader) return new Uint8Array(await res.arrayBuffer());
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const step = await reader.read();
+    if (step.done) break;
+    chunks.push(step.value);
+    got += step.value.length;
+    if (onProgress) onProgress(got, total);
+  }
+  const out = new Uint8Array(got);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
+}
+
 async function loadHandModel() {
   if (handLandmarker) return handLandmarker;
-  const vision = await FilesetResolver.forVisionTasks(VISION_WASM);
+  loadProgress(0.08, 'بنجهّب قراية الإيد…');
+  const vision = await withTimeout(FilesetResolver.forVisionTasks(VISION_WASM), MODEL_TIMEOUT_MS, 'vision');
+  const handBytes = await withTimeout(
+    fetchBytes(HAND_MODEL, (got, total) => {
+      const p = 0.08 + (total ? got / total : 0.5) * 0.84;
+      loadProgress(p, 'بننزّل ملف الإيد… ' + Math.round(p * 100) + '%');
+    }),
+    MODEL_TIMEOUT_MS, 'hand');
   const opts = (delegate) => ({
-    baseOptions: { modelAssetPath: HAND_MODEL, delegate },
+    baseOptions: { modelAssetBuffer: handBytes, delegate },
     runningMode: 'VIDEO',
     numHands: 2,
     minHandDetectionConfidence: 0.5,
     minHandTrackingConfidence: 0.5,
     minHandPresenceConfidence: 0.5
   });
+  loadProgress(0.94, 'بنجهّز الملف…');
   try {
     handLandmarker = await HandLandmarker.createFromOptions(vision, opts('GPU'));
   } catch (e) {
@@ -347,9 +423,16 @@ async function loadHandModel() {
 
 async function loadPoseModel() {
   if (poseLandmarker) return poseLandmarker;
-  const vision = await FilesetResolver.forVisionTasks(VISION_WASM);
+  loadProgress(0.08, 'بنجهّب قراية الجسم…');
+  const vision = await withTimeout(FilesetResolver.forVisionTasks(VISION_WASM), MODEL_TIMEOUT_MS, 'vision');
+  const poseBytes = await withTimeout(
+    fetchBytes(POSE_MODEL, (got, total) => {
+      const p = 0.08 + (total ? got / total : 0.5) * 0.84;
+      loadProgress(p, 'بننزّل ملف الجسم… ' + Math.round(p * 100) + '%');
+    }),
+    MODEL_TIMEOUT_MS, 'pose');
   const opts = (delegate) => ({
-    baseOptions: { modelAssetPath: POSE_MODEL, delegate },
+    baseOptions: { modelAssetBuffer: poseBytes, delegate },
     runningMode: 'VIDEO',
     numPoses: 2,
     outputSegmentationMasks: false,
@@ -357,6 +440,7 @@ async function loadPoseModel() {
     minPosePresenceConfidence: 0.45,
     minTrackingConfidence: 0.45
   });
+  loadProgress(0.94, 'بنجهّز الملف…');
   try {
     poseLandmarker = await PoseLandmarker.createFromOptions(vision, opts('GPU'));
   } catch (e) {
@@ -884,14 +968,27 @@ async function startGame(game) {
     const ok = await startCamera();
     if (!ok) { showDenied(); return; }
   }
+  S.loadAbort = new AbortController();
+  ensureLoadUI();
   try {
     if (!S.handReady) await loadHandModel();
     if (needPose && !S.poseReady) await loadPoseModel();
   } catch (e) {
-    S.poseErr = String(e && e.message || e);
-    showError(needPose && !S.handReady ? null : 'الملف محتاج إنترنت عشان يجهّز اللعبة. اتأكد من الاتصال وجرّب تاني.');
+    const msg = String((e && e.message) || e);
+    S.poseErr = msg;
+    S.loadAbort = null;
+    // cancelled by the player: the menu is already back, say nothing
+    if ((e && e.name === 'AbortError') || msg === 'AbortError') return;
+    // a download that failed or stalled is a connection problem, not a bug:
+    // say it straight away instead of spinning
+    if (msg === 'vision' || msg === 'pose' || msg === 'hand' || /^model \d+$/.test(msg)) {
+      showError('ملف اللعبة مش راضي ينزل. اتأكد من الإنترنت وجرّب تاني.');
+    } else {
+      showError(needPose && !S.handReady ? null : 'الملف محتاج إنترنت عشان يجهّز اللعبة. اتأكد من الاتصال وجرّب تاني.');
+    }
     return;
   }
+  S.loadAbort = null;
 
   if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
   S.game = game;
@@ -957,6 +1054,12 @@ function endGame(opts) {
   } catch (e) {
     res = defaultResult(S.score);
   }
+  // A star has to be earned: a round that scored nothing shows no stars at all,
+  // however generous the game's own thresholds are.
+  const zeroRound = !(Number(S.score) > 0) &&
+    !(res.coins != null && Number(res.coins) > 0) &&
+    !(res.coinBase != null && Number(res.coinBase) > 0);
+  if (zeroRound) res = { ...res, stars: 0 };
   // stars as inline SVG: no emoji anywhere in the UI
   const starPath = 'M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.6 6.1 20.7l1.2-6.6L2.5 9.5l6.6-.9z';
   let starHtml = '';
@@ -1016,7 +1119,14 @@ function endGame(opts) {
   // pays at least 20; a round the player walked out of early pays only what it
   // earned. The early flag is set by the test hook and by the home button.
   const paysCoins = !!(g && (g.scored !== false || res.coins != null || res.coinBase != null));
-  if (!early && paysCoins) earned = Math.min(30, Math.max(20, earned));
+  // A round that scored nothing earns nothing: the floor is for a real round
+  // that was played, not for standing in front of the camera doing nothing.
+  const scoredSomething = (Number(S.score) || 0) > 0 ||
+    (res.coins != null && Number(res.coins) > 0) ||
+    (res.coinBase != null && Number(res.coinBase) > 0);
+  if (!scoredSomething) earned = 0;
+  else if (!early && paysCoins) earned = Math.min(30, Math.max(20, earned));
+
   const total = earned > 0 ? purseAdd(earned) : purseGet();
   const hasCoinRow = (res.lines || []).some((ln) => String(ln.label || '').indexOf('كوين') >= 0);
   // a game that writes its own coin line must show the number that is actually
