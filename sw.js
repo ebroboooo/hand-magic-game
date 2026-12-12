@@ -1,13 +1,13 @@
 // Service worker for ألعاب الحركة.
 //
-// The shell is precached so the app opens with no network, and the page itself
-// is always fetched from the network first, so a new build shows up on the next
-// open instead of being served from an old cache. Bump VERSION whenever the
-// shell files change: the install step then drops the old cache, skipWaiting
-// puts the new worker in charge straight away, and the page reloads once.
-const VERSION = 'hm-2026-12-12-1';
-const SHELL_CACHE = 'hm-shell-' + VERSION;
-const RUNTIME_CACHE = 'hm-runtime-' + VERSION;
+// The shell is cached so the app opens with no network, and every file is asked
+// for from the network first with the cache as the offline fallback. That is
+// deliberate: there is no hand-bumped version string to forget, so a returning
+// player can never be served an old main.js or an old game while a new build is
+// live. The one thing cached for good is the pose and hand models from the CDN,
+// whose URLs are already versioned.
+const SHELL_CACHE = 'hm-shell';
+const RUNTIME_CACHE = 'hm-models';
 
 const SHELL = [
   './',
@@ -58,25 +58,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // The page: network first, so an update is picked up as soon as there is a
-  // connection; the cached copy is only the offline fallback.
-  if (req.mode === 'navigate') {
-    event.respondWith((async () => {
-      try {
-        const fresh = await fetch(req);
-        const cache = await caches.open(SHELL_CACHE);
-        cache.put('./index.html', fresh.clone()).catch(() => {});
-        return fresh;
-      } catch (e) {
-        const cache = await caches.open(SHELL_CACHE);
-        return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
-      }
-    })());
-    return;
-  }
-
-  // The pose and hand models come from a CDN. Cache them on first use so the
-  // games keep working offline after one online round.
+  // The models come from a CDN under versioned URLs: keep them, that is what
+  // makes a second round playable offline.
   if (url.origin !== self.location.origin) {
     event.respondWith((async () => {
       const cache = await caches.open(RUNTIME_CACHE);
@@ -93,17 +76,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Everything else on our own origin: serve the cached copy at once and refresh
-  // it in the background.
+  // Everything of ours: network first, cache only when the network is gone.
   event.respondWith((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    const hit = await cache.match(req);
-    const network = fetch(req).then((res) => {
+    try {
+      const res = await fetch(req);
       if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
       return res;
-    }).catch(() => null);
-    if (hit) return hit;
-    const res = await network;
-    return res || Response.error();
+    } catch (e) {
+      const hit = (await cache.match(req)) ||
+        (req.mode === 'navigate' ? (await cache.match('./index.html')) || (await cache.match('./')) : null);
+      return hit || Response.error();
+    }
   })());
 });
