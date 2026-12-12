@@ -244,7 +244,20 @@ function trunkUnderX(box, x) {
 }
 
 /* ---------------- one countdown ---------------- */
+function readyPlayers() {
+  return g.lanes.filter((p) => trunkBox(p)).length;
+}
+
 function beginCycle(api) {
+  // A countdown with one body on screen can never score: wait for the second
+  // player instead of running 3-2-1 into a 0-0 round.
+  if (readyPlayers() < 2) {
+    g.phase = 'wait';
+    g.phaseAt = 0;
+    g.xs = [];
+    note(api, 'محتاجين لاعب تاني في الناحية التانية');
+    return;
+  }
   g.round = [0, 0];
   g.xs = [];
   const count = g.knobs.xs;
@@ -422,8 +435,8 @@ function drawBadges(ctx, api) {
 function drawQueue(ctx, api) {
   const w = api.w;
   const h = api.h;
-  const s = clamp(w * 0.055, 18, 30);
-  const y = h - Math.max(96, h * 0.13);
+  const s = clamp(w * 0.048, 16, 26);
+  const y = h - Math.max(64, h * 0.075);
   const gap = s * 0.28;
   const total = PHOTOS;
   const per = Math.ceil(total / 2);
@@ -667,7 +680,19 @@ export default {
       return;
     }
 
+    if (g.phase === 'wait') {
+      if (readyPlayers() >= 2) beginCycle(api);
+      return;
+    }
+
     if (g.phase === 'count') {
+      if (readyPlayers() < 2) {
+        g.phase = 'wait';
+        g.phaseAt = 0;
+        g.xs = [];
+        note(api, 'محتاجين لاعب تاني في الناحية التانية');
+        return;
+      }
       const n = Math.max(1, Math.ceil((COUNT_MS - g.phaseAt) / 1000));
       if (n !== g.lastNum) {
         g.lastNum = n;
@@ -731,6 +756,25 @@ export default {
       ctx.restore();
     }
 
+    if (g.phase === 'wait') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(9,18,48,.55)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff8ec';
+      ctx.font = '900 ' + Math.round(Math.min(w * 0.075, 30)) + 'px ' + F;
+      ctx.fillText('مستنيين اللاعب التاني', w / 2, h * 0.42);
+      ctx.font = '800 ' + Math.round(Math.min(w * 0.05, 20)) + 'px ' + F;
+      ctx.fillStyle = 'rgba(255,248,236,.9)';
+      ctx.fillText('واحد شمال وواحد يمين قدام الكاميرا', w / 2, h * 0.49);
+      ctx.fillStyle = 'rgba(255,248,236,.72)';
+      ctx.font = '800 ' + Math.round(Math.min(w * 0.042, 17)) + 'px ' + F;
+      ctx.fillText('العدّ مش هيبدأ غير لما نشوف الاتنين', w / 2, h * 0.545);
+      ctx.restore();
+      return;
+    }
+
     if (g.phase === 'go') {
       const k = clamp(g.phaseAt / GO_MS, 0, 1);
       const scale = 1 + 0.25 * Math.sin(Math.PI * k);
@@ -773,8 +817,8 @@ export default {
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(9,18,48,.55)';
       const line = 'ابعد جسمك عن الإكس… بنصوّرك كمان لحظة';
-      ctx.strokeText(line, w / 2, h * 0.79);
-      ctx.fillText(line, w / 2, h * 0.79);
+      ctx.strokeText(line, w / 2, h * 0.72);
+      ctx.fillText(line, w / 2, h * 0.72);
       ctx.restore();
     }
 
