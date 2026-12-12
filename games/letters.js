@@ -29,7 +29,6 @@ const g = {
   hitR: 0,
   dwellR: 0,
   lastAccept: null,       // where the fingertip was when it took the last dot
-  minStep: 18,            // how far it must travel from there before another counts
   idx: 0                  // the next dot along the letter's own stroke order
 };
 
@@ -246,21 +245,6 @@ function fitBox(api) {
   const R = radii(api);
   g.hitR = R.hit;
   g.dwellR = R.dwell;
-  // how far the fingertip must travel before another dot counts, as a share of
-  // the spacing between this letter's own dots (not a fixed pixel count, so it
-  // works the same on a small phone and a big one)
-  let sp = 0;
-  for (let i = 0; i < g.dots.length; i++) {
-    let best = Infinity;
-    for (let j = 0; j < g.dots.length; j++) {
-      if (i === j) continue;
-      const dd = Math.hypot(g.dots[i].x - g.dots[j].x, g.dots[i].y - g.dots[j].y);
-      if (dd < best) best = dd;
-    }
-    if (best < Infinity) sp += best;
-  }
-  sp = g.dots.length > 1 ? sp / g.dots.length : 24;
-  g.minStep = clamp(sp * 0.5, 10, 34);
 }
 
 function nextLetter(api) {
@@ -371,12 +355,23 @@ export default {
     g.hitR = R.hit;
     g.dwellR = R.dwell;
 
-    // Progress follows the letter's own stroke order: the dot to light next is
-    // dots[idx], and the finger may reach at most two dots ahead of it, so a fast
-    // trace still finishes and a jump can never skip the whole letter.
-    const JUMP = 1;
-    g.hint = g.dots[g.idx] || null;
-    const nearD = g.hint ? Math.hypot(tip.x - g.hint.x, tip.y - g.hint.y) : Infinity;
+    // The lit dot is whichever unlit dot the fingertip is closest to, so a child
+    // can start anywhere on the letter and is never stuck waiting for one fixed
+    // first dot. When the hand is far away the hint falls back to the next dot
+    // along the stroke.
+    let hintD = null;
+    let hintDist = Infinity;
+    for (const d of g.dots) {
+      if (d.lit) continue;
+      const dd = Math.hypot(tip.x - d.x, tip.y - d.y);
+      if (dd < hintDist) { hintDist = dd; hintD = d; }
+    }
+    if (hintDist > R.hit * 3.2) {
+      const next = g.dots.find((d) => !d.lit);
+      if (next) hintD = next;
+    }
+    g.hint = hintD;
+    const nearD = hintD ? Math.hypot(tip.x - hintD.x, tip.y - hintD.y) : Infinity;
 
     // gentle nudge when the fingertip is nowhere near the next dot, so the
     // child is never left guessing. Progress is never touched here.
@@ -389,40 +384,36 @@ export default {
       g.showHint = false;
     }
 
-    // A dot is taken only by a finger that is MOVING: it has to travel minStep
-    // away from the spot where it took the last one. A resting fingertip never
-    // advances, and the dot it sits on is the only one it can ever light.
-    const moved = !g.lastAccept ||
-      Math.hypot(tip.x - g.lastAccept.x, tip.y - g.lastAccept.y) >= g.minStep;
+    // A dot is taken by proximity (the fingertip inside the hit radius) or by
+    // dwelling inside the wider ring for about half a second. There is no
+    // "keep moving" rule and no fixed order: whatever the finger reaches lights
+    // up, and a dot already lit is never taken away again.
     let pick = -1;
     let pickD = Infinity;
-    const end = Math.min(g.dots.length, g.idx + 1 + JUMP);
-    // the expected dot always wins when the finger is inside its radius, so a
-    // normal trace lights every dot in order instead of skipping the one behind
-    const dIdx = g.dots[g.idx];
-    if (dIdx && !dIdx.lit) {
-      const dist = Math.hypot(tip.x - dIdx.x, tip.y - dIdx.y);
-      if (dist <= R.hit) { pick = g.idx; pickD = dist; }
+    for (let i = 0; i < g.dots.length; i++) {
+      const d = g.dots[i];
+      if (d.lit) continue;
+      const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
+      if (dist <= R.hit && dist < pickD) { pickD = dist; pick = i; }
     }
     if (pick < 0) {
-      for (let i = g.idx + 1; i < end; i++) {
+      const dwellNeed = dwellMs(api);
+      for (let i = 0; i < g.dots.length; i++) {
         const d = g.dots[i];
-        if (d.lit) continue;
-        const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
-        if (dist <= R.hit && dist < pickD) { pickD = dist; pick = i; }
+        if (d.lit || d.dwell < dwellNeed) continue;
+        pick = i;
+        break;
       }
     }
-    if (pick >= 0 && moved) {
+    for (const d of g.dots) {
+      if (d.lit) { d.dwell = 0; continue; }
+      const dist = Math.hypot(tip.x - d.x, tip.y - d.y);
+      d.dwell = dist <= R.dwell ? d.dwell + dt * 1000 : 0;
+    }
+    if (pick >= 0) {
       take(g.dots[pick], api);
       g.lastAccept = { x: tip.x, y: tip.y };
       g.idx = pick + 1;
-      while (g.idx < g.dots.length && g.dots[g.idx].lit) g.idx++;
-    }
-
-    // sitting on a dot without moving: tell him what to do instead of taking it
-    if (!moved && nearD <= R.hit) {
-      g.showHint = true;
-      g.hintText = 'حرّك صباعك على النقط';
     }
 
     if (g.idx >= g.dots.length) {
