@@ -8,6 +8,8 @@
 // whose URLs are already versioned.
 const SHELL_CACHE = 'hm-shell';
 const RUNTIME_CACHE = 'hm-models';
+// half a model kept by the page so a broken download resumes instead of restarting
+const PARTIAL_CACHE = 'hm-partial';
 
 const SHELL = [
   './',
@@ -18,10 +20,6 @@ const SHELL = [
   './main.js',
   './manifest.webmanifest',
   './icon.svg',
-  './icon-192.png',
-  './icon-512.png',
-  './icon-maskable-512.png',
-  './apple-touch-icon.png',
   './games/fruit.js',
   './games/balloons.js',
   './games/jump.js',
@@ -46,7 +44,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const keep = [SHELL_CACHE, RUNTIME_CACHE];
+    const keep = [SHELL_CACHE, RUNTIME_CACHE, PARTIAL_CACHE];
     const names = await caches.keys();
     await Promise.all(names.filter((n) => keep.indexOf(n) < 0).map((n) => caches.delete(n)));
     await self.clients.claim();
@@ -58,23 +56,11 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // The models come from a CDN under versioned URLs: keep them, that is what
-  // makes a second round playable offline.
-  if (url.origin !== self.location.origin) {
-    event.respondWith((async () => {
-      const cache = await caches.open(RUNTIME_CACHE);
-      const hit = await cache.match(req);
-      if (hit) return hit;
-      try {
-        const res = await fetch(req);
-        if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone()).catch(() => {});
-        return res;
-      } catch (e) {
-        return hit || Response.error();
-      }
-    })());
-    return;
-  }
+  // The models are not touched here. The page keeps the finished file itself in
+  // the hm-models cache and reads it from there, which keeps the service worker
+  // from having to buffer 8 MB, and keeps a cancelled or resumed download out of
+  // the worker's way.
+  if (url.origin !== self.location.origin) return;
 
   // Everything of ours: network first, cache only when the network is gone.
   event.respondWith((async () => {
