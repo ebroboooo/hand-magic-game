@@ -224,7 +224,8 @@ const S = {
   stallHit: false,
   lastByteAt: 0,
   pendingGame: null,
-  prefetchOff: false
+  prefetchOff: false,
+  prefetchPaused: false
 };
 
 let handLandmarker = null;
@@ -424,12 +425,17 @@ function setIndet(on, text) {
   if (fill && on) fill.style.width = '100%';
   if (t && text) t.textContent = text;
   clearTimeout(setIndet._t);
+  clearInterval(setIndet._iv);
   if (on) {
-    setIndet._t = setTimeout(() => {
+    // MediaPipe reports nothing while it builds the model on the device, so the
+    // only honest number here is how long it has been going
+    const started = Date.now();
+    setIndet._iv = setInterval(() => {
       const el = $('loadingText');
       const b = $('loadBar');
-      if (el && b && b.classList.contains('indet')) el.textContent = 'بنجهّز الملف… لسه شغال، استنى شوية';
-    }, 7000);
+      if (!el || !b || !b.classList.contains('indet')) return;
+      el.textContent = 'بنجهّز الملف… ' + Math.round((Date.now() - started) / 1000) + ' ث';
+    }, 1000);
   }
 }
 
@@ -563,7 +569,7 @@ let poseLoadPromise = null;
 function loadHandModel() {
   if (handLandmarker) return Promise.resolve(handLandmarker);
   if (handLoadPromise) return handLoadPromise;
-  S.loadAbort = new AbortController();
+  const ctrl = S.loadAbort = new AbortController();
   handLoadPromise = (async () => {
     loadProgress(0.05, 'بنجهّب قراية الإيد…');
     // the small runtime and the bytes are fetched side by side, so a slow line
@@ -594,14 +600,14 @@ function loadHandModel() {
     }
     S.handReady = !!handLandmarker;
     return handLandmarker;
-  })().finally(() => { handLoadPromise = null; S.loadAbort = null; });
+  })().finally(() => { handLoadPromise = null; if (S.loadAbort === ctrl) S.loadAbort = null; });
   return handLoadPromise;
 }
 
 function loadPoseModel() {
   if (poseLandmarker) return Promise.resolve(poseLandmarker);
   if (poseLoadPromise) return poseLoadPromise;
-  S.loadAbort = new AbortController();
+  const ctrl = S.loadAbort = new AbortController();
   poseLoadPromise = (async () => {
     loadProgress(0.05, 'بنجهّب قراية الجسم…');
     const visionP = withTimeout(FilesetResolver.forVisionTasks(VISION_WASM), VISION_TIMEOUT_MS, 'vision');
@@ -631,7 +637,7 @@ function loadPoseModel() {
     }
     S.poseReady = !!poseLandmarker;
     return poseLandmarker;
-  })().finally(() => { poseLoadPromise = null; S.loadAbort = null; });
+  })().finally(() => { poseLoadPromise = null; if (S.loadAbort === ctrl) S.loadAbort = null; });
   return poseLoadPromise;
 }
 
@@ -1157,6 +1163,15 @@ async function startGame(game) {
     if (!ok) { showDenied(); return; }
   }
   ensureLoadUI();
+  // The game the player opened owns the connection. If the menu was still warming
+  // the hand model, stop it: two model files on one slow line share the pipe, the
+  // percentage jumps between them, and the game ends up slower than its own file.
+  if (needPose && !S.poseReady && handLoadPromise) {
+    const warming = handLoadPromise;
+    S.prefetchPaused = true;
+    if (S.loadAbort) { try { S.loadAbort.abort(); } catch (e) {} }
+    try { await warming; } catch (e) {}
+  }
   try {
     // a pose game reads the body only, so it no longer pulls the 8 MB hand model first
     if (needHand && !S.handReady) await loadHandModel();
@@ -1182,6 +1197,9 @@ async function startGame(game) {
     }
     return;
   }
+
+  // the game has its file now: the hand model the menu wanted can carry on
+  if (S.prefetchPaused) { S.prefetchPaused = false; setTimeout(prefetchModels, 1500); }
 
   if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
   S.game = game;
