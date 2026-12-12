@@ -142,3 +142,8 @@ button.ghost{border:2px solid rgba(255,255,255,.35);background:rgba(23,11,51,.55
 .purse b{font:900 20px var(--f, system-ui);color:#ffd23f}
 .purse .pl{font:700 12px var(--f, system-ui);color:rgba(255,248,236,.85)}
 .purseLine{margin:6px 0 0;font:800 15px var(--f, system-ui);color:#ffd23f}
+
+/* the model is being built on the device: no bytes to count, so the bar pulses
+   instead of sitting still and looking broken */
+@keyframes hmPulse{0%{opacity:.3}50%{opacity:1}100%{opacity:.3}}
+#loadBar.indet #loadFill{width:100%!important;animation:hmPulse 1.1s ease-in-out infinite}
