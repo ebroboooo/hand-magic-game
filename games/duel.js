@@ -1,56 +1,70 @@
-import { burst, sparkle, clamp, rand, TAU } from '../core.js';
+import { burst, sparkle, clamp, TAU, getMirror } from '../core.js';
 
 // ---------------------------------------------------------------------------
-// "DODGE the X" - two players, one screen.
+// "DODGE the X" - two players, one camera, one photo per round.
 //
-// Rebuilt to match the wooshi Paper Party reference: the camera feed is the
-// background of the play area, blocky X blocks fly in from the middle of the
-// screen and grow as they come at you, and a player dodges by getting their
-// body out of the way - a side step, a duck, a lean, anything that moves the
-// chest far enough in the last half second. Red player on the left, blue player
-// on the right, each with a score badge at the top, a queue row of the X blocks
-// still to come along the bottom, and their own countdown.
+// Rebuilt to match the reference reel exactly. What the reel does, in order:
+//   • paper X blocks drop onto each player, right where that player is standing
+//   • a 3 - 2 - 1 countdown gives them time to get out from under the X
+//   • when the countdown hits zero the game takes a photo of the room
+//   • the round's points are read off that photo: an X you are clear of is a
+//     dodge, an X still sitting on your body is a hit
+//   • the photo is shown back to the players with the X blocks frozen on it and
+//     each player's points for that photo underneath
+// Five photos in a row, then a winner.
+//
+// The scoring really is measured on the captured frame: the body box is built
+// from the pose landmarks at the moment of the capture, so where the players
+// are in the photo is what decides the points. Nothing is saved or sent
+// anywhere - the photo lives in memory for the two seconds it is on screen.
 // ---------------------------------------------------------------------------
 
-const ROUND_SECONDS = 25;   // per player, shown under the queue row
-const POINTS = 10;          // a clean dodge
-const PRACTICE_EACH = 3;    // slow, unscored items at the start, labelled تجربة
-const GO_MS = 900;          // the big GO! before the numerals
-const COUNT_MS = 3000;      // 3 - 2 - 1
-const TEACH_MS = 15000;     // the card can never trap a child: it moves on alone
-const DONE_MS = 2800;       // "برافو" screen before the app result screen
-const QUEUE_SHOW = 7;       // X icons in each queue row
-const DODGE_WINDOW = 460;   // ms of recent movement that counts as a dodge
-const EXIT_HOLD = 1200;     // hands on head this long leaves the game
+const PHOTOS = 5;          // photos in one game
+const GO_MS = 1000;        // the big GO! before the first countdown
+const COUNT_MS = 3000;     // 3 - 2 - 1
+const SNAP_MS = 2200;      // the photo card stays this long
+const DONE_MS = 2800;      // winner card before the app result screen
+const TEACH_MS = 16000;    // the card can never trap a child: it moves on alone
+const POINTS = 10;         // one X you are clear of
+const EXIT_HOLD = 1200;    // hands on head this long leaves the game
+const BACKSTOP_MS = 120000;
 const COLORS = ['#ff3b3b', '#2f7bff'];
 const NAMES = ['اللاعب ١', 'اللاعب ٢'];
 const FONT = '"SF Arabic","Geeza Pro","Noto Naskh Arabic",Tahoma,sans-serif';
 
+// landmarks that describe the body itself: nose, shoulders, elbows, wrists,
+// hips, knees, ankles
+const CORE = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+
 const g = {
   phase: 'teach',
   phaseAt: 0,
-  doneAt: 0,
+  startedAt: 0,
   scores: [0, 0],
-  hazards: [],
-  queue: [[], []],
-  nextAt: [0, 0],
-  practiceLeft: [PRACTICE_EACH, PRACTICE_EACH],
+  round: [0, 0],
+  photos: 0,
+  xs: [],
   lanes: [null, null],
-  seen: [false, false],
-  trail: [[], []],
-  flash: [[0, true], [0, true]],
-  shake: [0, 0],
-  tally: [[0, 0, 0], [0, 0, 0]],
+  photo: null,
+  photoAt: 0,
+  photoNo: 0,
+  card: null,
   hint: '',
   hintAt: 0,
   exitHold: 0,
   exits: 0,
-  card: null,
-  knobs: { approach: 1.8, gap: 0.6, speed: 1 }
+  lastNum: 0,
+  flashes: [0, 0],
+  shake: [0, 0],
+  knobs: { xs: 2 },
+  captureOk: false
 };
 
+// how many X blocks land on each player: the level the app already carries
 function knobs(api) {
-  return (api.diff && api.diff.duel) || { approach: 1.8, gap: 0.6, speed: 1 };
+  const k = (api.diff && api.diff.duel) || {};
+  const byLevel = { easy: 1, medium: 2, hard: 3 }[api.level] || 2;
+  return { xs: clamp(k.xs || byLevel, 1, 3) };
 }
 
 function note(api, text) {
@@ -60,8 +74,6 @@ function note(api, text) {
 }
 
 /* ---------------- the teach card ---------------- */
-// A real button, because it has to read "فهمت، يلا" and a child taps it with a
-// finger. It removes itself the moment the round starts.
 function makeCard() {
   if (g.card || typeof document === 'undefined') return;
   const b = document.createElement('button');
@@ -96,10 +108,33 @@ function startRound() {
 /* ---------------- players ---------------- */
 function chestOf(p) {
   if (!p || !p.visible) return null;
-  if (p.shoulder && p.hip) {
-    return { x: (p.shoulder.x + p.hip.x) / 2, y: (p.shoulder.y + p.hip.y) / 2 };
-  }
+  if (p.shoulder && p.hip) return { x: (p.shoulder.x + p.hip.x) / 2, y: (p.shoulder.y + p.hip.y) / 2 };
   return p.shoulder ? { x: p.shoulder.x, y: p.shoulder.y } : null;
+}
+
+// The body as a box, in screen pixels, from the landmarks that are actually
+// being tracked. This is the box the photo is scored against, so it is built
+// fresh at the moment of the capture.
+function bodyBox(p) {
+  if (!p || !p.visible || !p.points || p.points.length < 25) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, n = 0;
+  for (const i of CORE) {
+    const q = p.points[i];
+    if (!q || !(q.visibility > 0.35)) continue;
+    if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) continue;
+    if (q.x < x0) x0 = q.x;
+    if (q.x > x1) x1 = q.x;
+    if (q.y < y0) y0 = q.y;
+    if (q.y > y1) y1 = q.y;
+    n++;
+  }
+  if (n < 3 || !(x1 - x0 > 10) || !(y1 - y0 > 10)) return null;
+  const padX = (x1 - x0) * 0.08 + 5;
+  const padY = (y1 - y0) * 0.05 + 5;
+  return {
+    x0: x0 - padX, y0: y0 - padY, x1: x1 + padX, y1: y1 + padY,
+    w: (x1 - x0) + padX * 2, h: (y1 - y0) + padY * 2
+  };
 }
 
 function assignLanes(api) {
@@ -108,10 +143,9 @@ function assignLanes(api) {
   const prev = g.lanes || [null, null];
   const dist = (a, b) => (a && b ? Math.hypot(a.hip.x - b.hip.x, a.hip.y - b.hip.y) : Infinity);
   const lanes = [null, null];
-
-  // A lane keeps the body it had a moment ago, so a big side step does not swap
-  // the two players over the middle of the screen.
   const left = poses.slice();
+  // a lane keeps the body it had a moment ago, so a side step does not swap the
+  // two players across the middle of the screen
   for (let l = 0; l < 2; l++) {
     if (!prev[l]) continue;
     let bi = -1;
@@ -128,136 +162,172 @@ function assignLanes(api) {
     if (idx < 0) idx = 0;
     lanes[l] = left.splice(idx, 1)[0];
   }
-
-  if (lanes[0] && lanes[1] && Math.abs(lanes[0].hip.x - lanes[1].hip.x) < api.w * 0.12) {
-    note(api, 'كل لاعب في ناحية: واحد شمال وواحد يمين');
-  }
   g.lanes = lanes;
-  g.seen = [!!lanes[0], !!lanes[1]];
   if (!poses.length) note(api, 'قفوا قدام الكاميرا عشان نشوفكم');
   else if (poses.length === 1) note(api, 'محتاجين لاعب تاني في الناحية التانية');
   return lanes;
 }
 
-function remember(lane, now) {
-  const c = chestOf(g.lanes[lane]);
-  if (!c) return;
-  const tr = g.trail[lane];
-  tr.push({ t: now, x: c.x, y: c.y });
-  const cutoff = now - 1400;
-  while (tr.length && tr[0].t < cutoff) tr.shift();
+/* ---------------- a photo ---------------- */
+function capture(api) {
+  const cam = api.video;
+  const w = api.w;
+  const h = api.h;
+  if (!g.photo) {
+    g.photo = document.createElement('canvas');
+  }
+  const c = g.photo;
+  c.width = Math.max(2, Math.round(w));
+  c.height = Math.max(2, Math.round(h));
+  const pctx = c.getContext('2d');
+  pctx.clearRect(0, 0, c.width, c.height);
+  const vw = cam && cam.videoWidth;
+  const vh = cam && cam.videoHeight;
+  if (!vw || !vh || cam.readyState < 2) {
+    g.captureOk = false;
+    return false;
+  }
+  // same object-fit: cover crop the live picture uses, and the same mirroring
+  const scale = Math.max(w / vw, h / vh);
+  const dw = vw * scale;
+  const dh = vh * scale;
+  const dx = (w - dw) / 2;
+  const dy = (h - dh) / 2;
+  pctx.save();
+  if (getMirror()) {
+    pctx.translate(w, 0);
+    pctx.scale(-1, 1);
+  }
+  try {
+    pctx.drawImage(cam, dx, dy, dw, dh);
+  } catch (e) {
+    g.captureOk = false;
+    pctx.restore();
+    return false;
+  }
+  pctx.restore();
+  g.captureOk = true;
+  return true;
 }
 
-// how far the chest travelled in the last DODGE_WINDOW ms
-function movedBy(lane, now) {
-  const tr = g.trail[lane];
-  if (tr.length < 3) return null;
-  const last = tr[tr.length - 1];
-  let base = tr[0];
-  for (const p of tr) if (p.t <= now - DODGE_WINDOW) base = p;
-  return Math.hypot(last.x - base.x, last.y - base.y);
+// Is the player's chest still under the X in the photo? The face of the X is
+// the square it is drawn on, so this is the same box the player sees.
+function chestUnderX(chest, x) {
+  if (!chest) return false;
+  const half = x.size * 0.46;
+  return Math.abs(chest.x - x.x) <= half && Math.abs(chest.y - x.y) <= half;
 }
 
-function dodgeThresh(api) {
-  return Math.max(34, api.h * 0.055);
+/* ---------------- one countdown ---------------- */
+function beginCycle(api) {
+  g.round = [0, 0];
+  g.xs = [];
+  const count = g.knobs.xs;
+  const size = clamp(Math.min(api.w * 0.34, api.h * 0.18), 96, 190);
+  const mid = api.w / 2;
+  for (let l = 0; l < 2; l++) {
+    const box = bodyBox(g.lanes[l]);
+    const chest = chestOf(g.lanes[l]);
+    // the X lands on the chest: that is the spot the photo is judged on, so the
+    // block the player sees is exactly the block that can catch them
+    const base = chest
+      ? { x: chest.x, y: chest.y }
+      : box ? { x: (box.x0 + box.x1) / 2, y: box.y0 + box.h * 0.3 }
+      : { x: mid * (l === 0 ? 0.5 : 1.5), y: api.h * 0.5 };
+    const spread = size * 0.78;
+    for (let i = 0; i < count; i++) {
+      const off = count === 1 ? 0 : (i - (count - 1) / 2) * spread;
+      g.xs.push({
+        lane: l,
+        x: clamp(base.x + off + (Math.random() - 0.5) * size * 0.14, size * 0.55, api.w - size * 0.55),
+        y: clamp(base.y + (Math.random() - 0.5) * size * 0.16, size * 0.6, api.h - size * 0.6),
+        size,
+        rot: (Math.random() - 0.5) * 0.22,
+        hit: false,
+        escaped: false,
+        judged: false
+      });
+    }
+  }
+  g.phase = 'count';
+  g.phaseAt = 0;
+  g.lastNum = 0;
+  api.boop && api.boop(430);
 }
 
-/* ---------------- hazards ---------------- */
-function interval(api, practice) {
-  const k = knobs(api);
-  const base = clamp((k.gap || 0.6) * 2600, 800, 2400);
-  return base * (practice ? 1.7 : 1);
-}
-
-function plan(api, lane, from) {
-  const q = g.queue[lane];
-  const practice = g.practiceLeft[lane] > 0;
-  const at = from + interval(api, practice);
-  q.push({ at, practice });
-  if (practice) g.practiceLeft[lane] -= 1;
-  return at;
-}
-
-function fillQueue(api, lane) {
-  let last = g.queue[lane].length ? g.queue[lane][g.queue[lane].length - 1].at : api.now;
-  while (g.queue[lane].length < QUEUE_SHOW) last = plan(api, lane, last);
-  g.nextAt[lane] = g.queue[lane][0].at;
-}
-
-function spawn(api, lane, entry) {
-  const k = knobs(api);
-  const owner = g.lanes[lane];
-  const chest = chestOf(owner);
-  const aim = chest || { x: api.w * (lane === 0 ? 0.27 : 0.73), y: api.h * 0.56 };
-  const dur = (k.approach || 1.8) * 1000 * (entry.practice ? 1.6 : 1) / (k.speed || 1);
-  g.tally[lane][0] += 1;
-  g.hazards.push({
-    lane,
-    bornAt: api.now,
-    dur,
-    aim,
-    practice: entry.practice,
-    resolved: false,
-    dodged: false,
-    hit: false
-  });
-}
-
-function sizeAt(api, t) {
-  const base = clamp(api.h * 0.185, 96, 200);
-  return base * (0.2 + 0.8 * clamp(t, 0, 1.3));
-}
-
-function posAt(api, hz, t) {
-  const cx = api.w / 2;
-  const cy = api.h * 0.46;
-  const p = clamp(t, 0, 1);
-  const e = p * p * (3 - 2 * p) * 0.3 + p * 0.7;
-  return { x: cx + (hz.aim.x - cx) * e, y: cy + (hz.aim.y - cy) * e };
+function judge(api) {
+  capture(api);
+  g.photoNo += 1;
+  g.photoAt = api.now;
+  for (let l = 0; l < 2; l++) {
+    const chest = chestOf(g.lanes[l]);
+    const box = bodyBox(g.lanes[l]);
+    let dodged = 0;
+    let hit = 0;
+    for (const x of g.xs) {
+      if (x.lane !== l) continue;
+      x.judged = true;
+      if (!box || !chest) { x.escaped = false; x.hit = false; continue; }
+      if (chestUnderX(chest, x)) { x.hit = true; hit++; } else { x.escaped = true; dodged++; }
+    }
+    g.round[l] = dodged * POINTS;
+    g.scores[l] += g.round[l];
+    if (box) {
+      if (hit) { g.flashes[l] = 1; g.shake[l] = 1; }
+      else if (dodged) { g.flashes[l] = -1; }
+    }
+    if (dodged && !hit) {
+      sparkle(api.w * (l === 0 ? 0.27 : 0.73), api.h * 0.42, { count: 10 });
+      api.tone && api.tone(520 + l * 90, 0.14, 'triangle', 0.2, 1.35);
+    } else if (hit) {
+      api.fail && api.fail();
+    }
+  }
+  if (g.round[0] + g.round[1] > 0) api.success && api.success();
+  g.phase = 'snap';
+  g.phaseAt = 0;
 }
 
 /* ---------------- drawing bits ---------------- */
-function stripeBlock(ctx, x, y, size, rot, alpha, tint) {
+function stripeBlock(ctx, x, y, size, rot, face, cross, alpha) {
   const s = size;
   const r = Math.max(4, s * 0.2);
-  const border = Math.max(3, s * 0.16);
+  const border = Math.max(3, s * 0.15);
   ctx.save();
   ctx.globalAlpha = alpha == null ? 1 : alpha;
   ctx.translate(x, y);
   ctx.rotate(rot || 0);
-  // striped hazard border
+  // the striped hazard border, drawn as a clipped hatch
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect ? ctx.roundRect(-s / 2, -s / 2, s, s, r) : ctx.rect(-s / 2, -s / 2, s, s);
+  if (ctx.roundRect) ctx.roundRect(-s / 2, -s / 2, s, s, r);
+  else ctx.rect(-s / 2, -s / 2, s, s);
   ctx.clip();
-  ctx.fillStyle = tint || '#f2f6ff';
+  ctx.fillStyle = '#f4f1e6';
   ctx.fillRect(-s / 2, -s / 2, s, s);
-  ctx.strokeStyle = '#16233f';
-  ctx.lineWidth = Math.max(2, s * 0.075);
-  for (let i = -s; i < s * 2; i += Math.max(6, s * 0.17)) {
+  ctx.strokeStyle = '#2b3f6e';
+  ctx.lineWidth = Math.max(2, s * 0.07);
+  for (let i = -s; i < s * 2; i += Math.max(6, s * 0.16)) {
     ctx.beginPath();
     ctx.moveTo(-s / 2 + i, -s / 2);
     ctx.lineTo(-s / 2 + i - s, s / 2);
     ctx.stroke();
   }
   ctx.restore();
-  // navy face
-  ctx.beginPath();
-  const ir = Math.max(2, r * 0.6);
+  // the paper face
   const ix = -s / 2 + border;
   const iy = -s / 2 + border;
   const is = s - border * 2;
-  ctx.roundRect ? ctx.roundRect(ix, iy, is, is, ir) : ctx.rect(ix, iy, is, is);
-  const grd = ctx.createLinearGradient(0, -s / 2, 0, s / 2);
-  grd.addColorStop(0, '#2a4fa8');
-  grd.addColorStop(1, '#16296b');
-  ctx.fillStyle = grd;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(ix, iy, is, is, Math.max(2, r * 0.55));
+  else ctx.rect(ix, iy, is, is);
+  ctx.fillStyle = face || '#2a4fa8';
   ctx.fill();
-  // the pink X
-  ctx.strokeStyle = '#ff5fa2';
+  // the X itself
+  ctx.strokeStyle = cross || '#ff5fa2';
   ctx.lineWidth = Math.max(4, s * 0.15);
   ctx.lineCap = 'round';
-  const k = s * 0.23;
+  const k = is * 0.3;
   ctx.beginPath();
   ctx.moveTo(-k, -k);
   ctx.lineTo(k, k);
@@ -267,48 +337,218 @@ function stripeBlock(ctx, x, y, size, rot, alpha, tint) {
   ctx.restore();
 }
 
-function figure(ctx, x, hipY, torso, lean, armOut, color) {
-  const shY = hipY - torso;
-  const headR = torso * 0.3;
+function crown(ctx, x, y, w) {
+  const h = w * 0.72;
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = Math.max(4, torso * 0.16);
-  ctx.lineCap = 'round';
-  ctx.translate(x + lean, 0);
+  ctx.translate(x, y);
+  ctx.fillStyle = '#ffd23f';
   ctx.beginPath();
-  ctx.moveTo(0, hipY);
-  ctx.lineTo(0, shY);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, shY - headR * 1.15, headR, 0, TAU);
+  ctx.moveTo(-w / 2, h / 2);
+  ctx.lineTo(-w / 2, -h / 4);
+  ctx.lineTo(-w / 6, h * 0.08);
+  ctx.lineTo(0, -h / 2);
+  ctx.lineTo(w / 6, h * 0.08);
+  ctx.lineTo(w / 2, -h / 4);
+  ctx.lineTo(w / 2, h / 2);
+  ctx.closePath();
   ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(0, shY + torso * 0.12);
-  ctx.lineTo(-torso * armOut, shY + torso * 0.5);
-  ctx.moveTo(0, shY + torso * 0.12);
-  ctx.lineTo(torso * armOut, shY + torso * 0.5);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(0, hipY);
-  ctx.lineTo(-torso * 0.26, hipY + torso * 0.62);
-  ctx.moveTo(0, hipY);
-  ctx.lineTo(torso * 0.26, hipY + torso * 0.62);
-  ctx.stroke();
+  ctx.fillStyle = '#ff9f45';
+  ctx.fillRect(-w / 2, h / 2 - h * 0.14, w, h * 0.14);
   ctx.restore();
 }
 
-/* ---------------- module ---------------- */
+function badge(ctx, x, y, w, h, value, color, align) {
+  const r = h * 0.42;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.85)';
+  ctx.lineWidth = Math.max(2, h * 0.07);
+  ctx.stroke();
+  ctx.fillStyle = '#fff8ec';
+  ctx.font = '900 ' + Math.round(h * 0.62) + 'px ' + FONT;
+  ctx.textAlign = align || 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(value), x + w / 2, y + h * 0.54);
+  ctx.restore();
+}
+
+function drawBadges(ctx, api) {
+  const w = api.w;
+  const h = api.h;
+  const bw = Math.min(w * 0.27, 120);
+  const bh = bw * 0.56;
+  const top = Math.max(10, h * 0.022);
+  badge(ctx, w * 0.035, top, bw, bh, g.scores[0], COLORS[0]);
+  badge(ctx, w - w * 0.035 - bw, top, bw, bh, g.scores[1], COLORS[1]);
+  ctx.save();
+  ctx.font = '800 ' + Math.round(bh * 0.3) + 'px ' + FONT;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,248,236,.92)';
+  ctx.textAlign = 'center';
+  ctx.fillText(NAMES[0], w * 0.035 + bw / 2, top + bh + bh * 0.28);
+  ctx.fillText(NAMES[1], w - w * 0.035 - bw / 2, top + bh + bh * 0.28);
+  ctx.restore();
+}
+
+// the strip of X tiles along the bottom: one per photo still to come
+function drawQueue(ctx, api) {
+  const w = api.w;
+  const h = api.h;
+  const s = clamp(w * 0.055, 18, 30);
+  const y = h - Math.max(96, h * 0.13);
+  const gap = s * 0.28;
+  const total = PHOTOS;
+  const per = Math.ceil(total / 2);
+  for (let i = 0; i < total; i++) {
+    const lane = i < per ? 0 : 1;
+    const k = i < per ? i : i - per;
+    const rowW = per * s + (per - 1) * gap;
+    const x0 = lane === 0 ? w * 0.5 - gap - rowW : w * 0.5 + gap;
+    const x = x0 + k * (s + gap) + s / 2;
+    const left = i >= g.photos;
+    stripeBlock(ctx, x, y, s, 0, left ? '#2a4fa8' : 'rgba(43,63,110,.35)',
+      left ? '#ff5fa2' : 'rgba(255,255,255,.45)', left ? 1 : 0.5);
+  }
+}
+
+/* ---------------- the photo card ---------------- */
+function drawPhotoCard(ctx, api, done) {
+  const w = api.w;
+  const h = api.h;
+  // the whole screen becomes the photo, so the live picture is not showing
+  ctx.save();
+  if (g.photo && g.captureOk) {
+    ctx.drawImage(g.photo, 0, 0, w, h);
+  } else {
+    ctx.fillStyle = '#12224a';
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.fillStyle = 'rgba(9,18,48,.42)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+
+  // the paper photo: white border, blue edge, a little rotation
+  const fw = w * 0.88;
+  const fh = h * 0.6;
+  const fx = (w - fw) / 2;
+  const fy = h * 0.16;
+  ctx.save();
+  ctx.translate(fx + fw / 2, fy + fh / 2);
+  ctx.rotate(-0.014);
+  ctx.shadowColor = 'rgba(0,0,0,.5)';
+  ctx.shadowBlur = 26;
+  ctx.shadowOffsetY = 12;
+  ctx.fillStyle = '#f7f3e8';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-fw / 2, -fh / 2, fw, fh, 10);
+  else ctx.rect(-fw / 2, -fh / 2, fw, fh);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = '#2f6bd8';
+  ctx.lineWidth = Math.max(4, w * 0.014);
+  ctx.stroke();
+
+  // the picture inside the paper
+  const pad = Math.max(10, w * 0.032);
+  const ix = -fw / 2 + pad;
+  const iy = -fh / 2 + pad;
+  const iw = fw - pad * 2;
+  const ih = fh - pad * 2;
+  ctx.save();
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(ix, iy, iw, ih, 6);
+  else ctx.rect(ix, iy, iw, ih);
+  ctx.clip();
+  if (g.photo && g.captureOk) ctx.drawImage(g.photo, 0, 0, w, h, ix, iy, iw, ih);
+  else {
+    ctx.fillStyle = '#1b2f63';
+    ctx.fillRect(ix, iy, iw, ih);
+    ctx.fillStyle = 'rgba(255,248,236,.8)';
+    ctx.font = '800 ' + Math.round(iw * 0.055) + 'px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('الكاميرا مش شغالة', 0, 0);
+  }
+  // the X blocks frozen where they landed
+  for (const x of g.xs) {
+    const px = ix + (x.x / w) * iw;
+    const py = iy + (x.y / h) * ih;
+    const ps = x.size * (iw / w);
+    const landed = x.judged;
+    stripeBlock(ctx, px, py, ps, x.rot,
+      landed ? (x.hit ? '#d92b2b' : '#2f6bd8') : '#2a4fa8',
+      landed ? (x.hit ? '#fff8ec' : '#ffd23f') : '#ff5fa2',
+      landed ? 1 : 0.55);
+  }
+  ctx.restore();
+  ctx.restore();
+
+  // the count of the photo and each player's points for it
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,248,236,.9)';
+  ctx.font = '800 ' + Math.round(Math.min(w * 0.045, 18)) + 'px ' + FONT;
+  ctx.fillText('الصورة ' + g.photoNo + ' من ' + PHOTOS, w / 2, fy - h * 0.045);
+
+  const py = fy + fh + h * 0.075;
+  const fs = Math.round(Math.min(w * 0.14, 56));
+  ctx.font = '900 ' + fs + 'px ' + FONT;
+  ctx.fillStyle = COLORS[0];
+  ctx.fillText(String(g.round[0]), w * 0.33, py);
+  ctx.fillStyle = COLORS[1];
+  ctx.fillText(String(g.round[1]), w * 0.67, py);
+
+  ctx.font = '800 ' + Math.round(Math.min(w * 0.04, 16)) + 'px ' + FONT;
+  ctx.fillStyle = 'rgba(255,248,236,.92)';
+  const say = (l) => {
+    const box = bodyBox(g.lanes[l]);
+    if (!box) return 'مش شايفينك';
+    const hits = g.xs.filter((x) => x.lane === l && x.hit).length;
+    return hits ? 'اتضربت ' + hits : 'عدّيت كله';
+  };
+  ctx.fillStyle = 'rgba(255,248,236,.92)';
+  ctx.fillText(say(0), w * 0.33, py + fs * 0.72);
+  ctx.fillText(say(1), w * 0.67, py + fs * 0.72);
+  ctx.restore();
+
+  if (done) {
+    // winner card on top of the last photo
+    const win = g.scores[0] === g.scores[1] ? -1 : (g.scores[0] > g.scores[1] ? 0 : 1);
+    ctx.save();
+    ctx.fillStyle = 'rgba(9,18,48,.82)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(w * 0.08, h * 0.6, w * 0.84, h * 0.2, 22);
+    else ctx.rect(w * 0.08, h * 0.6, w * 0.84, h * 0.2);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd23f';
+    ctx.font = '900 ' + Math.round(Math.min(w * 0.075, 32)) + 'px ' + FONT;
+    ctx.fillText(win < 0 ? 'تعادل!' : NAMES[win] + ' كسب!', w / 2, h * 0.665);
+    ctx.fillStyle = '#fff8ec';
+    ctx.font = '800 ' + Math.round(Math.min(w * 0.05, 20)) + 'px ' + FONT;
+    ctx.fillText(g.scores[0] + '  -  ' + g.scores[1], w / 2, h * 0.735);
+    if (win >= 0) crown(ctx, w * (win === 0 ? 0.33 : 0.67), h * 0.6 - h * 0.02, Math.min(w * 0.16, 70));
+    ctx.restore();
+  }
+}
+
 export default {
   id: 'duel',
   name: 'تحدي الاتنين',
   emoji: '❌',
   color: '#ff3b3b',
   needs: 'pose',
-  // The app clock is the backstop: teach + go + countdown + a 25s round + the
-  // bravo card is about 34s, so the round always ends by 38s even if tracking
-  // never resolves and the game's own timers never get their cue.
-  duration: 38,
+  // The game runs on photos, not on a clock, so the app clock is off. The game
+  // ends itself after five photos, with a backstop in case anything stalls.
+  duration: 0,
   scored: false,
   instruction: '',
   hint: 'لاعبين على الشاشة: واحد شمال وواحد يمين',
@@ -316,46 +556,45 @@ export default {
   init(api) {
     g.phase = 'teach';
     g.phaseAt = 0;
-    g.doneAt = 0;
+    g.startedAt = api.now;
     g.scores = [0, 0];
-    g.hazards = [];
-    g.queue = [[], []];
-    g.nextAt = [0, 0];
-    g.practiceLeft = [PRACTICE_EACH, PRACTICE_EACH];
+    g.round = [0, 0];
+    g.photos = 0;
+    g.xs = [];
     g.lanes = [null, null];
-    g.seen = [false, false];
-    g.trail = [[], []];
-    g.flash = [[0, true], [0, true]];
-    g.shake = [0, 0];
-    g.tally = [[0, 0, 0], [0, 0, 0]];
+    g.photoAt = 0;
+    g.photoNo = 0;
+    g.captureOk = false;
     g.hint = '';
     g.hintAt = 0;
     g.exitHold = 0;
     g.exits = 0;
+    g.lastNum = 0;
+    g.flashes = [0, 0];
+    g.shake = [0, 0];
     g.knobs = knobs(api);
     if (api.setTools) api.setTools(null);
     makeCard();
   },
 
-  debug(api) {
-    const playing = g.phase === 'play';
+  debug() {
     return {
       phase: g.phase,
       scores: g.scores.slice(),
-      tally: g.tally.map((t) => t.slice()),
-      hazards: g.hazards.length,
-      queue: [g.queue[0].length, g.queue[1].length],
-      practiceLeft: g.practiceLeft.slice(),
+      round: g.round.slice(),
+      photos: g.photos,
+      photoNo: g.photoNo,
+      xs: g.xs.length,
+      hits: g.xs.filter((x) => x.hit).length,
+      escaped: g.xs.filter((x) => x.escaped).length,
       owners: [!!g.lanes[0], !!g.lanes[1]],
-      seen: g.seen.slice(),
-      timeLeft: Math.max(0, ROUND_SECONDS - (playing ? (api.now - g.playAt) / 1000 : 0)),
-      roundSeconds: ROUND_SECONDS,
-      dodgeThresh: dodgeThresh(api),
+      captureOk: g.captureOk,
+      xsList: g.xs.map((x) => ({ lane: x.lane, x: Math.round(x.x), y: Math.round(x.y), s: Math.round(x.size), hit: x.hit })),
+      boxes: g.lanes.map((p) => { const b = bodyBox(p); return b ? { x0: Math.round(b.x0), y0: Math.round(b.y0), x1: Math.round(b.x1), y1: Math.round(b.y1) } : null; }),
+      xsPerPlayer: g.knobs.xs,
       card: !!g.card,
       exits: g.exits,
-      exitHold: Math.round(g.exitHold),
-      hint: g.hint,
-      knobs: g.knobs
+      hint: g.hint
     };
   },
 
@@ -363,12 +602,11 @@ export default {
     g.knobs = knobs(api);
     g.phaseAt += dt * 1000;
     for (let l = 0; l < 2; l++) {
-      if (g.flash[l][0] > 0) g.flash[l][0] = Math.max(0, g.flash[l][0] - dt * 1.6);
+      if (g.flashes[l] !== 0) g.flashes[l] *= 0.9;
       if (g.shake[l] > 0) g.shake[l] = Math.max(0, g.shake[l] - dt * 2.2);
     }
 
-    const lanes = assignLanes(api);
-    for (let l = 0; l < 2; l++) remember(l, api.now);
+    assignLanes(api);
 
     // hands on head leaves the game, like the reference
     let holding = false;
@@ -387,79 +625,53 @@ export default {
       return;
     }
 
+    if (g.phase !== 'teach' && api.now - g.startedAt > BACKSTOP_MS) {
+      g.phase = 'done';
+      g.phaseAt = 0;
+      dropCard();
+      return;
+    }
+
     if (g.phase === 'teach') {
       if (g.phaseAt > TEACH_MS) startRound();
       return;
     }
+
     if (g.phase === 'go') {
-      if (g.phaseAt >= GO_MS) {
-        g.phase = 'count';
-        g.phaseAt = 0;
-        for (let l = 0; l < 2; l++) { g.queue[l] = []; fillQueue(api, l); }
-        api.boop && api.boop(520);
-      }
+      if (g.phaseAt >= GO_MS) beginCycle(api);
       return;
     }
+
     if (g.phase === 'count') {
-      if (g.phaseAt >= COUNT_MS) {
-        g.phase = 'play';
-        g.phaseAt = 0;
-        g.playAt = api.now;
-        for (let l = 0; l < 2; l++) { g.queue[l] = []; fillQueue(api, l); }
-        api.success && api.success();
+      const n = Math.max(1, Math.ceil((COUNT_MS - g.phaseAt) / 1000));
+      if (n !== g.lastNum) {
+        g.lastNum = n;
+        api.tone && api.tone(n === 1 ? 720 : 480, 0.12, 'triangle', 0.2, 1.2);
       }
-      return;
-    }
-    if (g.phase === 'done') {
-      if (api.now - g.doneAt > DONE_MS) api.end();
+      if (g.phaseAt >= COUNT_MS) judge(api);
       return;
     }
 
-    // ---- play ----
-    for (let l = 0; l < 2; l++) {
-      if (!g.queue[l].length) fillQueue(api, l);
-      while (g.queue[l].length && g.queue[l][0].at <= api.now) {
-        spawn(api, l, g.queue[l].shift());
-      }
-      fillQueue(api, l);
-    }
-
-    for (let i = g.hazards.length - 1; i >= 0; i--) {
-      const hz = g.hazards[i];
-      const t = (api.now - hz.bornAt) / hz.dur;
-      if (!hz.resolved && t >= 1) {
-        hz.resolved = true;
-        const owner = g.lanes[hz.lane];
-        const moved = movedBy(hz.lane, api.now);
-        const thresh = dodgeThresh(api);
-        if (!owner || moved === null) {
-          hz.dodged = true; // nobody there to judge: nothing won, nothing lost
-        } else if (moved >= thresh) {
-          hz.dodged = true;
-          g.tally[hz.lane][1] += 1;
-          if (!hz.practice) {
-            g.scores[hz.lane] += POINTS;
-            api.tone && api.tone(560 + Math.min(600, g.scores[hz.lane] * 2), 0.11, 'triangle', 0.18, 1.3);
-          }
-          g.flash[hz.lane] = [1, true];
-          sparkle(hz.aim.x, hz.aim.y, { count: hz.practice ? 5 : 9 });
+    if (g.phase === 'snap') {
+      if (g.phaseAt >= SNAP_MS) {
+        g.photos += 1;
+        if (g.photos >= PHOTOS) {
+          g.phase = 'done';
+          g.phaseAt = 0;
+          const win = g.scores[0] === g.scores[1] ? -1 : (g.scores[0] > g.scores[1] ? 0 : 1);
+          burst(api.w / 2, api.h * 0.35, { count: 40, power: 1.5 });
+          if (win >= 0) burst(api.w * (win === 0 ? 0.3 : 0.7), api.h * 0.35, { count: 22, power: 1.2 });
+          api.success && api.success();
         } else {
-          hz.hit = true;
-          g.tally[hz.lane][2] += 1;
-          g.flash[hz.lane] = [1, false];
-          g.shake[hz.lane] = 1;
-          if (!hz.practice) api.fail && api.fail();
+          beginCycle(api);
         }
       }
-      if (t > 1.18) g.hazards.splice(i, 1);
+      return;
     }
 
-    if (api.now - g.playAt >= ROUND_SECONDS * 1000) {
-      g.phase = 'done';
-      g.doneAt = api.now;
-      dropCard();
-      burst(api.w / 2, api.h * 0.42, { count: 34, power: 1.5 });
-      api.success && api.success();
+    if (g.phase === 'done') {
+      if (g.phaseAt >= DONE_MS) api.end();
+      return;
     }
   },
 
@@ -468,283 +680,88 @@ export default {
     const h = api.h;
     const F = FONT;
 
-    // ---- the live camera feed, tinted blue like the reference ----
-    ctx.fillStyle = 'rgba(58,124,255,.30)';
-    ctx.fillRect(0, 0, w, h);
-    const glow = ctx.createRadialGradient(w / 2, h * 0.42, h * 0.05, w / 2, h * 0.5, h * 0.75);
-    glow.addColorStop(0, 'rgba(160,205,255,.16)');
-    glow.addColorStop(1, 'rgba(12,32,90,.42)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
+    if (g.phase === 'snap' || g.phase === 'done') {
+      drawPhotoCard(ctx, api, g.phase === 'done');
+      return;
+    }
 
     if (g.phase === 'teach') {
       this.drawTeach(ctx, api);
       return;
     }
 
-    // ---- hazards ----
-    for (const hz of g.hazards) {
-      const t = (api.now - hz.bornAt) / hz.dur;
-      const p = posAt(api, hz, t);
-      const size = sizeAt(api, t);
-      const rot = (hz.lane === 0 ? -1 : 1) * 0.12 * (1 - clamp(t, 0, 1));
-      const alpha = t > 1 ? clamp(1 - (t - 1) / 0.18, 0, 1) : 1;
-      const sh = g.shake[hz.lane] * 8 * Math.sin(api.now / 26);
-      stripeBlock(ctx, p.x + sh, p.y, size, rot, alpha, COLORS[hz.lane]);
-      if (hz.practice && t < 1) {
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = 'rgba(255,210,63,.95)';
-        ctx.font = '900 ' + Math.round(clamp(size * 0.19, 11, 18)) + 'px ' + F;
-        ctx.textAlign = 'center';
-        ctx.fillText('تجربة', p.x + sh, p.y - size * 0.62);
-        ctx.restore();
-      }
-      if (t >= 1) {
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = hz.dodged ? 'rgba(57,224,176,.95)' : 'rgba(255,90,120,.95)';
-        ctx.lineWidth = 6;
-        const rr = size * (0.6 + (t - 1) * 2.2);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, rr, 0, TAU);
-        ctx.stroke();
-        ctx.restore();
-      }
+    // ---- the live screen: X blocks sitting on the players ----
+    drawBadges(ctx, api);
+    drawQueue(ctx, api);
+
+    const aim = g.phase === 'count' ? 1 : 0;
+    for (const x of g.xs) {
+      // a small pop when it lands on the player, then a slow bob
+      const age = g.phaseAt / 1000;
+      const pop = clamp(0.55 + age * 2.4, 0.55, 1);
+      const bob = Math.sin(api.now / 260 + x.x) * 0.03;
+      ctx.save();
+      if (g.shake[x.lane] > 0) ctx.translate((Math.random() - 0.5) * 8 * g.shake[x.lane], 0);
+      stripeBlock(ctx, x.x, x.y, x.size * pop * (1 + bob), x.rot, '#2a4fa8', '#ff5fa2', aim ? 1 : 0.8);
+      ctx.restore();
     }
 
-    // ---- score badges + logo, top centre ----
-    const by = Math.max(52, h * 0.082);
-    for (let l = 0; l < 2; l++) {
-      const cx = w * (l === 0 ? 0.315 : 0.685);
-      const bw = Math.min(w * 0.24, 128);
-      const bh = Math.max(48, h * 0.062);
-      const hit = g.flash[l][0];
+    if (g.phase === 'go') {
+      const k = clamp(g.phaseAt / GO_MS, 0, 1);
+      const scale = 1 + 0.25 * Math.sin(Math.PI * k);
       ctx.save();
-      ctx.shadowColor = COLORS[l];
-      ctx.shadowBlur = 16 + hit * 22;
-      ctx.fillStyle = COLORS[l];
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(cx - bw / 2, by - bh / 2, bw, bh, bh * 0.34)
-        : ctx.rect(cx - bw / 2, by - bh / 2, bw, bh);
-      ctx.fill();
-      ctx.restore();
-      ctx.save();
-      ctx.fillStyle = '#fff';
+      ctx.translate(w / 2, h * 0.42);
+      ctx.scale(scale, scale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '900 ' + Math.round(bh * 0.62) + 'px ' + F;
-      ctx.fillText(String(g.scores[l]), cx, by + 2);
+      ctx.font = '900 ' + Math.round(Math.min(w * 0.34, 170)) + 'px ' + F;
+      ctx.lineWidth = 12;
+      ctx.strokeStyle = 'rgba(9,18,48,.8)';
+      ctx.strokeText('يلا!', 0, 0);
+      ctx.fillStyle = '#ffd23f';
+      ctx.fillText('يلا!', 0, 0);
       ctx.restore();
+      return;
     }
-    // logo chip between the badges
-    ctx.save();
-    const lw = Math.min(w * 0.15, 78);
-    ctx.fillStyle = 'rgba(255,255,255,.94)';
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(w / 2 - lw / 2, by - lw * 0.34, lw, lw * 0.68, lw * 0.2)
-      : ctx.rect(w / 2 - lw / 2, by - lw * 0.34, lw, lw * 0.68);
-    ctx.fill();
-    ctx.fillStyle = '#1b2a5e';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 ' + Math.round(lw * 0.34) + 'px ' + F;
-    ctx.fillText('حركة', w / 2, by + 1);
-    ctx.restore();
 
-    // round bar under the badges
-    const played = g.phase === 'play' ? clamp((api.now - g.playAt) / (ROUND_SECONDS * 1000), 0, 1) : 0;
-    const barW = w * 0.86;
-    const barX = (w - barW) / 2;
-    const barY = by + Math.max(30, h * 0.042);
-    ctx.save();
-    ctx.fillStyle = 'rgba(9,18,48,.5)';
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(barX, barY, barW, 9, 5) : ctx.rect(barX, barY, barW, 9);
-    ctx.fill();
-    const grd = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    grd.addColorStop(0, '#ff3b3b');
-    grd.addColorStop(1, '#2f7bff');
-    ctx.fillStyle = grd;
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(barX, barY, Math.max(0, barW * (1 - played)), 9, 5)
-      : ctx.rect(barX, barY, barW * (1 - played), 9);
-    ctx.fill();
-    ctx.restore();
-
-    // ---- queue rows + per-player countdown, along the bottom ----
-    const qy = h * 0.79;
-    const icon = Math.max(14, Math.min(26, w * 0.055));
-    for (let l = 0; l < 2; l++) {
-      const q = g.queue[l];
-      const step = icon * 1.26;
-      for (let i = 0; i < Math.min(QUEUE_SHOW, q.length); i++) {
-        const x = l === 0 ? w * 0.035 + icon / 2 + i * step : w * 0.965 - icon / 2 - i * step;
-        const dim = q[i].practice ? 0.62 : 1;
-        stripeBlock(ctx, x, qy, icon, 0, dim, COLORS[l]);
-      }
-      // countdown number
-      const secs = g.phase === 'play'
-        ? Math.max(0, Math.ceil(ROUND_SECONDS - (api.now - g.playAt) / 1000))
-        : ROUND_SECONDS;
+    if (g.phase === 'count') {
+      const num = Math.max(1, Math.ceil((COUNT_MS - g.phaseAt) / 1000));
+      const frac = ((COUNT_MS - g.phaseAt) % 1000) / 1000;
+      const scale = 1 + 0.3 * Math.sin(Math.PI * clamp(frac, 0, 1));
       ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '900 ' + Math.round(Math.max(26, h * 0.045)) + 'px ' + F;
-      ctx.fillStyle = COLORS[l];
-      ctx.shadowColor = 'rgba(0,0,0,.5)';
-      ctx.shadowBlur = 8;
-      ctx.fillText(String(secs), w * (l === 0 ? 0.17 : 0.83), qy + icon * 1.75);
-      ctx.restore();
-      // the label that says what to do with the incoming X
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '800 ' + Math.round(Math.max(11, Math.min(15, w * 0.033))) + 'px ' + F;
-      ctx.fillStyle = 'rgba(255,255,255,.9)';
-      ctx.fillText('ابعد جسمك عن الإكس', w * (l === 0 ? 0.24 : 0.76), qy - icon * 1.15);
-      ctx.restore();
-      if (!g.seen[l]) {
-        ctx.save();
-        ctx.textAlign = 'center';
-        ctx.font = '800 12px ' + F;
-        ctx.fillStyle = 'rgba(255,210,63,.95)';
-        ctx.fillText('محتاجين لاعب هنا', w * (l === 0 ? 0.17 : 0.83), qy + icon * 2.9);
-        ctx.restore();
-      }
-    }
-
-    // ---- players' own body markers, so they can see who is who ----
-    for (let l = 0; l < 2; l++) {
-      const pose = g.lanes[l];
-      const c = chestOf(pose);
-      if (!c) continue;
-      ctx.save();
-      ctx.globalAlpha = 0.5;
-      ctx.strokeStyle = COLORS[l];
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, 16, 0, TAU);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // ---- hands-on-head exit chip, under the round bar on the left ----
-    ctx.save();
-    const chipW = Math.min(w * 0.44, 180);
-    const chipH = 32;
-    const chipY = barY + 16;
-    ctx.fillStyle = 'rgba(9,18,48,.55)';
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(10, chipY, chipW, chipH, 11) : ctx.rect(10, chipY, chipW, chipH);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.5)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(28, chipY + chipH / 2, 8, 0, TAU);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(20, chipY + chipH / 2 - 8);
-    ctx.lineTo(20, chipY + chipH / 2 - 13);
-    ctx.moveTo(36, chipY + chipH / 2 - 8);
-    ctx.lineTo(36, chipY + chipH / 2 - 13);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.92)';
-    ctx.font = '800 12px ' + F;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('إيدك على دماغك تخرج', 10 + chipW - 10, chipY + chipH / 2 + 1);
-    if (g.exitHold > 0) {
-      ctx.strokeStyle = '#ffd23f';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(28, chipY + chipH / 2, 11, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(g.exitHold / EXIT_HOLD, 0, 1));
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // ---- flashes ----
-    for (let l = 0; l < 2; l++) {
-      const f = g.flash[l][0];
-      if (f <= 0) continue;
-      ctx.fillStyle = g.flash[l][1]
-        ? 'rgba(57,224,176,' + (f * 0.22) + ')'
-        : 'rgba(255,70,110,' + (f * 0.26) + ')';
-      ctx.fillRect(l === 0 ? 0 : w / 2, 0, w / 2, h);
-    }
-
-    // ---- note ----
-    if (g.hint && api.now - g.hintAt < 2600) {
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '800 17px ' + F;
-      const tw = ctx.measureText(g.hint).width;
-      ctx.fillStyle = 'rgba(9,18,48,.86)';
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(w / 2 - (tw + 34) / 2, h * 0.63, tw + 34, 42, 21)
-        : ctx.rect(w / 2 - (tw + 34) / 2, h * 0.63, tw + 34, 42);
-      ctx.fill();
-      ctx.fillStyle = '#fff8ec';
-      ctx.fillText(g.hint, w / 2, h * 0.63 + 22);
-      ctx.restore();
-    }
-
-    // ---- GO! and the numerals ----
-    if (g.phase === 'go' || g.phase === 'count') {
-      const k = g.phase === 'go'
-        ? 1
-        : Math.max(1, 3 - Math.floor(g.phaseAt / 1000));
-      const frac = g.phase === 'go'
-        ? clamp(g.phaseAt / GO_MS, 0, 1)
-        : (g.phaseAt % 1000) / 1000;
-      const scale = 1 + 0.35 * Math.sin(Math.PI * clamp(frac, 0, 1));
-      ctx.save();
-      ctx.translate(w / 2, h * 0.44);
+      ctx.translate(w / 2, h * 0.4);
       ctx.scale(scale, scale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = '900 ' + Math.round(Math.min(w * 0.3, 150)) + 'px ' + F;
-      ctx.lineWidth = 10;
+      ctx.lineWidth = 11;
       ctx.strokeStyle = 'rgba(9,18,48,.75)';
-      ctx.strokeText(String(k), 0, 0);
-      ctx.fillStyle = g.phase === 'go' ? '#ff3b3b' : '#fff8ec';
-      ctx.fillText(String(k), 0, 0);
+      ctx.strokeText(String(num), 0, 0);
+      ctx.fillStyle = '#fff8ec';
+      ctx.fillText(String(num), 0, 0);
       ctx.restore();
-      if (g.phase === 'count') {
-        ctx.save();
-        ctx.textAlign = 'center';
-        ctx.font = '800 20px ' + F;
-        ctx.fillStyle = 'rgba(255,255,255,.95)';
-        ctx.fillText('استعد… ابعد جسمك عن الإكس', w / 2, h * 0.62);
-        ctx.restore();
-      }
+
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.font = '800 ' + Math.round(Math.min(w * 0.05, 20)) + 'px ' + F;
+      ctx.fillStyle = 'rgba(255,255,255,.96)';
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(9,18,48,.55)';
+      const line = 'ابعد جسمك عن الإكس… بنصوّرك كمان لحظة';
+      ctx.strokeText(line, w / 2, h * 0.79);
+      ctx.fillText(line, w / 2, h * 0.79);
+      ctx.restore();
     }
 
-    // ---- done: good job ----
-    if (g.phase === 'done') {
-      const a = g.scores[0];
-      const b = g.scores[1];
-      const win = a === b ? -1 : (a > b ? 0 : 1);
+    if (g.hint && api.now - g.hintAt < 2200) {
       ctx.save();
-      ctx.fillStyle = 'rgba(9,18,48,.9)';
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(w * 0.07, h * 0.3, w * 0.86, h * 0.34, 26)
-        : ctx.rect(w * 0.07, h * 0.3, w * 0.86, h * 0.34);
-      ctx.fill();
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffd23f';
-      ctx.font = '900 ' + Math.round(Math.min(w * 0.1, 40)) + 'px ' + F;
-      ctx.fillText('برافو!', w / 2, h * 0.37);
-      ctx.font = '900 ' + Math.round(Math.min(w * 0.09, 34)) + 'px ' + F;
-      ctx.fillStyle = COLORS[0];
-      ctx.fillText(NAMES[0] + ': ' + a, w / 2, h * 0.46);
-      ctx.fillStyle = COLORS[1];
-      ctx.fillText(NAMES[1] + ': ' + b, w / 2, h * 0.53);
-      ctx.fillStyle = '#fff8ec';
-      ctx.font = '800 ' + Math.round(Math.min(w * 0.06, 24)) + 'px ' + F;
-      ctx.fillText(win < 0 ? 'تعادل!' : NAMES[win] + ' كسب!', w / 2, h * 0.6);
+      ctx.font = '800 ' + Math.round(Math.min(w * 0.048, 19)) + 'px ' + F;
+      ctx.fillStyle = 'rgba(255,248,236,.95)';
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(9,18,48,.6)';
+      ctx.strokeText(g.hint, w / 2, h * 0.62);
+      ctx.fillText(g.hint, w / 2, h * 0.62);
       ctx.restore();
     }
   },
@@ -754,7 +771,7 @@ export default {
     const h = api.h;
     const F = FONT;
     ctx.save();
-    ctx.fillStyle = 'rgba(9,18,48,.82)';
+    ctx.fillStyle = 'rgba(9,18,48,.84)';
     ctx.fillRect(0, 0, w, h);
 
     ctx.textAlign = 'center';
@@ -763,44 +780,58 @@ export default {
     ctx.font = '900 ' + Math.round(Math.min(w * 0.085, 34)) + 'px ' + F;
     ctx.fillText('إزاي تلعب', w / 2, h * 0.1);
 
-    // the illustration: an X flying in, the child stepping aside
-    const cyc = (api.now % 2400) / 2400;
-    const fly = clamp(cyc / 0.75, 0, 1);
-    const ix = w * 0.82 - (w * 0.82 - w * 0.52) * fly;
-    const iy = h * 0.34;
-    const figX = w * 0.34;
-    const side = fly > 0.62 ? (fly - 0.62) / 0.38 : 0;
-    figure(ctx, figX - side * w * 0.12, h * 0.44, h * 0.13, 0, 0.5 + side * 0.5, '#fff8ec');
-    stripeBlock(ctx, ix, iy, Math.min(w * 0.26, 110) * (0.5 + fly * 0.5), -0.1, 1);
-    // the arrow that says "get out of the way"
-    ctx.strokeStyle = 'rgba(57,224,176,.95)';
-    ctx.lineWidth = 6;
+    // the illustration: the X sitting on the player, then the countdown
+    const cyc = (api.now % 3200) / 3200;
+    const landed = clamp(cyc / 0.35, 0, 1);
+    const dodge = cyc > 0.55 ? clamp((cyc - 0.55) / 0.3, 0, 1) : 0;
+    const figY = h * 0.42 + dodge * h * 0.05;
+    ctx.save();
+    ctx.strokeStyle = '#fff8ec';
+    ctx.fillStyle = '#fff8ec';
+    ctx.lineWidth = 8;
     ctx.lineCap = 'round';
+    const torso = h * 0.12;
+    const fx = w * 0.5 - dodge * w * 0.14;
     ctx.beginPath();
-    ctx.moveTo(figX - w * 0.02, h * 0.42);
-    ctx.lineTo(figX - w * 0.16, h * 0.42);
-    ctx.moveTo(figX - w * 0.12, h * 0.39);
-    ctx.lineTo(figX - w * 0.16, h * 0.42);
-    ctx.lineTo(figX - w * 0.12, h * 0.45);
+    ctx.moveTo(fx, figY + torso);
+    ctx.lineTo(fx, figY);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(fx, figY - torso * 0.34, torso * 0.28, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(fx, figY);
+    ctx.lineTo(fx - torso * 0.55, figY + torso * 0.45);
+    ctx.moveTo(fx, figY);
+    ctx.lineTo(fx + torso * 0.55, figY + torso * 0.45);
+    ctx.moveTo(fx, figY + torso);
+    ctx.lineTo(fx - torso * 0.3, figY + torso * 1.6);
+    ctx.moveTo(fx, figY + torso);
+    ctx.lineTo(fx + torso * 0.3, figY + torso * 1.6);
+    ctx.stroke();
+    ctx.restore();
+    stripeBlock(ctx, w * 0.5, figY + torso * 0.1 - dodge * h * 0.05,
+      Math.min(w * 0.3, 120) * (0.6 + landed * 0.4), -0.1, '#2a4fa8', '#ff5fa2', 0.9);
 
     ctx.fillStyle = '#fff8ec';
     ctx.font = '900 ' + Math.round(Math.min(w * 0.058, 22)) + 'px ' + F;
-    ctx.fillText('الإكس جاي عليك', w / 2, h * 0.56);
+    ctx.fillText('الإكس بينزل عليك', w / 2, h * 0.6);
     ctx.font = '800 ' + Math.round(Math.min(w * 0.048, 18)) + 'px ' + F;
     ctx.fillStyle = 'rgba(255,248,236,.92)';
-    ctx.fillText('ابعد جسمك على الجنب أو انزل', w / 2, h * 0.62);
-    ctx.fillText('أي حركة بعيدة عن الإكس = نقطة', w / 2, h * 0.665);
+    ctx.fillText('عندك ٣ ثواني تبعد جسمك', w / 2, h * 0.655);
+    ctx.fillText('وبعدها بناخد صورة ونحسب النقط', w / 2, h * 0.7);
     ctx.fillStyle = '#ffd23f';
-    ctx.fillText('كل واحد بيجيب نقط في ناحيته', w / 2, h * 0.72);
+    ctx.fillText('عدّيت الإكس = ١٠ نقط، لمسك = صفر', w / 2, h * 0.755);
+    ctx.fillStyle = 'rgba(255,248,236,.8)';
+    ctx.font = '800 ' + Math.round(Math.min(w * 0.042, 16)) + 'px ' + F;
+    ctx.fillText('٥ صور وكل واحد بيجيب نقط في ناحيته', w / 2, h * 0.805);
     ctx.restore();
   },
 
   cleanup() {
     dropCard();
-    g.hazards = [];
-    g.queue = [[], []];
-    g.trail = [[], []];
+    g.xs = [];
+    g.photo = null;
   },
 
   result(score, api) {
@@ -808,15 +839,15 @@ export default {
     const b = g.scores[1];
     const win = a === b ? -1 : (a > b ? 0 : 1);
     const best = Math.max(a, b);
-    const stars = best >= 14 ? 3 : best >= 8 ? 2 : 1;
+    const stars = best >= 100 ? 3 : best >= 60 ? 2 : 1;
     return {
       stars,
-      coins: Math.round(best * 1.5),
+      coins: Math.round(best / 10),
       title: win < 0 ? 'تعادل!' : NAMES[win] + ' كسب!',
       big: a + ' - ' + b,
       unit: 'النتيجة',
       lines: [
-        { label: 'كوين', value: String(Math.round(best * 1.5)) },
+        { label: 'صور', value: String(g.photos) },
         { label: 'أحسن نتيجة', value: String(best) }
       ]
     };
