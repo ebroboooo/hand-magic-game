@@ -220,7 +220,11 @@ const S = {
   hiddenAt: 0,
   lastFrameAt: 0,
   virtual: { hand: null, pose: null, lms: null },
-  loadAbort: null
+  loadAbort: null,
+  stallHit: false,
+  lastByteAt: 0,
+  pendingGame: null,
+  prefetchOff: false
 };
 
 let handLandmarker = null;
@@ -331,7 +335,47 @@ async function startCamera() {
 // "بنجهّب اللعبة" for a minute and a half. Now the bytes are counted, the bar
 // moves for real, there is a cancel button, and a download that stalls gives up
 // with a retry instead of hanging.
-const MODEL_TIMEOUT_MS = 45000;
+// A fixed 45-second timeout used to fire in the middle of a healthy download on a
+// slow connection: it showed the "needs internet" screen while the bytes were
+// still arriving. It is an idle timeout now, it only gives up when nothing has
+// arrived for a while, and whatever was already fetched is kept, so a retry
+// carries on from where it stopped instead of pulling the 8 MB again.
+const IDLE_STALL_MS = 22000;       // no new bytes for this long = a real stall
+const VISION_TIMEOUT_MS = 120000;  // the small runtime from the CDN
+const COMPILE_TIMEOUT_MS = 60000;  // building the model on this device
+const PARTIAL_CACHE = 'hm-partial';
+
+function partialKey(url) { return location.origin + '/__partial/' + encodeURIComponent(url); }
+
+async function readPartial(url) {
+  try {
+    const c = await caches.open(PARTIAL_CACHE);
+    const res = await c.match(partialKey(url));
+    if (!res) return null;
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.length ? buf : null;
+  } catch (e) { return null; }
+}
+
+async function writePartial(url, bytes) {
+  try {
+    const c = await caches.open(PARTIAL_CACHE);
+    await c.put(partialKey(url), new Response(bytes.slice(), { headers: { 'content-type': 'application/octet-stream' } }));
+  } catch (e) {}
+}
+
+async function clearPartial(url) {
+  try { const c = await caches.open(PARTIAL_CACHE); await c.delete(partialKey(url)); } catch (e) {}
+}
+
+// keep a finished model where the service worker looks for it, so the next game
+// and the next visit do not download it again
+async function saveFullModel(url, bytes) {
+  try {
+    const c = await caches.open('hm-models');
+    await c.put(new Request(url), new Response(bytes.slice(), { headers: { 'content-type': 'application/octet-stream' } }));
+  } catch (e) {}
+}
 
 function ensureLoadUI() {
   const scr = $('scr-loading');
@@ -349,6 +393,8 @@ function ensureLoadUI() {
   btn.textContent = 'إلغاء';
   btn.style.cssText = 'margin-top:16px;padding:12px 26px;border:1.5px solid rgba(255,248,236,.5);border-radius:999px;background:transparent;color:#fff8ec;font:800 17px inherit;cursor:pointer;touch-action:manipulation';
   btn.addEventListener('click', () => {
+    // the player stopped it on purpose: do not start it again behind the menu
+    S.prefetchOff = true;
     if (S.loadAbort) { try { S.loadAbort.abort(); } catch (e) {} }
     openMenu();
   });
@@ -363,6 +409,58 @@ function loadProgress(p, text) {
   const pct = Math.max(0, Math.min(1, p));
   if (fill) fill.style.width = Math.round(pct * 100) + '%';
   if (t && text) t.textContent = text;
+  chipPct(pct);
+}
+
+// the last stage is the browser building the model on this device: there are no
+// bytes to count, so the bar goes to a slow pulse and says it is still working
+// instead of sitting still at 94% looking broken
+function setIndet(on, text) {
+  ensureLoadUI();
+  const bar = $('loadBar');
+  const fill = $('loadFill');
+  const t = $('loadingText');
+  if (bar) bar.classList.toggle('indet', !!on);
+  if (fill && on) fill.style.width = '100%';
+  if (t && text) t.textContent = text;
+  clearTimeout(setIndet._t);
+  if (on) {
+    setIndet._t = setTimeout(() => {
+      const el = $('loadingText');
+      const b = $('loadBar');
+      if (el && b && b.classList.contains('indet')) el.textContent = 'بنجهّز الملف… لسه شغال، استنى شوية';
+    }, 7000);
+  }
+}
+
+function ensureChip() {
+  const scr = $('scr-menu');
+  if (!scr) return null;
+  const old = $('modelChip');
+  if (old) return old;
+  const chip = document.createElement('div');
+  chip.id = 'modelChip';
+  chip.style.cssText = 'display:none;align-self:center;margin:0 auto 8px;padding:7px 16px;border-radius:999px;background:rgba(255,255,255,.14);color:#fff8ec;font:700 13px inherit;text-align:center;max-width:90vw';
+  const grid = $('gameGrid');
+  if (grid && grid.parentNode === scr) scr.insertBefore(chip, grid);
+  else scr.appendChild(chip);
+  return chip;
+}
+
+let chipTimer = 0;
+function chipSay(text, hideAfter) {
+  const chip = ensureChip();
+  if (!chip) return;
+  clearTimeout(chipTimer);
+  chip.textContent = text;
+  chip.style.display = 'block';
+  if (hideAfter) chipTimer = setTimeout(() => { chip.style.display = 'none'; }, hideAfter);
+}
+
+function chipPct(p) {
+  const chip = $('modelChip');
+  if (!chip || chip.style.display === 'none') return;
+  chip.textContent = 'بنجهّز ملف الألعاب… ' + Math.round(p * 100) + '%';
 }
 
 function withTimeout(promise, ms, label) {
@@ -372,82 +470,169 @@ function withTimeout(promise, ms, label) {
   });
 }
 
+// Downloads one model file. If an earlier attempt left bytes behind, it asks the
+// CDN for the rest of the file (a Range request) and carries on from there, and
+// it only gives up when no new byte has arrived for IDLE_STALL_MS.
 async function fetchBytes(url, onProgress) {
-  const res = await fetch(url, { signal: S.loadAbort ? S.loadAbort.signal : undefined });
-  if (!res.ok) throw new Error('model ' + res.status);
-  const total = Number(res.headers.get('content-length')) || 0;
-  if (!res.body || !res.body.getReader) return new Uint8Array(await res.arrayBuffer());
-  const reader = res.body.getReader();
-  const chunks = [];
+  const signal = S.loadAbort ? S.loadAbort.signal : undefined;
+  // a finished model lives in hm-models, so a second visit or a second game on
+  // the same device costs nothing
+  try {
+    const c = await caches.open('hm-models');
+    const hit = await c.match(url);
+    if (hit && hit.ok) {
+      const all = new Uint8Array(await hit.arrayBuffer());
+      if (all.length > 1000000) { if (onProgress) onProgress(all.length, all.length); return all; }
+    }
+  } catch (e) {}
+  const have = await readPartial(url);
+  const start = have ? have.length : 0;
+  S.stallHit = false;
+  S.lastByteAt = Date.now();
+  const watchdog = setInterval(() => {
+    if (Date.now() - S.lastByteAt > IDLE_STALL_MS) {
+      S.stallHit = true;
+      if (S.loadAbort) { try { S.loadAbort.abort(); } catch (e) {} }
+    }
+  }, 1000);
+  let buf = null;
   let got = 0;
-  for (;;) {
-    const step = await reader.read();
-    if (step.done) break;
-    chunks.push(step.value);
-    got += step.value.length;
-    if (onProgress) onProgress(got, total);
+  let saved = 0;
+  try {
+    const res = await fetch(url, start > 0 ? { headers: { Range: 'bytes=' + start + '-' }, signal } : { signal });
+    if (res.status === 416) {
+      // the bytes we kept do not line up with the file any more: start clean
+      await clearPartial(url);
+      clearInterval(watchdog);
+      return fetchBytes(url, onProgress);
+    }
+    if (!res.ok) throw new Error('model ' + res.status);
+    const base = res.status === 206 ? start : 0;
+    if (base === 0 && start > 0) await clearPartial(url);
+    const total = (Number(res.headers.get('content-length')) || 0) + base;
+    buf = new Uint8Array(total || Math.max(start, 4 << 20));
+    if (base && have) buf.set(have.subarray(0, base), 0);
+    got = base;
+    saved = base;
+    // a retry shows where it got to straight away, so the bar never drops back to 0
+    if (base > 0 && onProgress) onProgress(base, total);
+    if (TEST) console.log('[hm] resume at ' + base + ' of ' + total);
+    if (!res.body || !res.body.getReader) {
+      const all = new Uint8Array(await res.arrayBuffer());
+      buf = new Uint8Array(all.length);
+      buf.set(all);
+      got = all.length;
+      if (onProgress) onProgress(got, got);
+    } else {
+      const reader = res.body.getReader();
+      for (;;) {
+        const step = await reader.read();
+        if (step.done) break;
+        const v = step.value;
+        if (got + v.length > buf.length) {
+          const bigger = new Uint8Array(Math.max(buf.length * 2, got + v.length));
+          bigger.set(buf.subarray(0, got), 0);
+          buf = bigger;
+        }
+        buf.set(v, got);
+        got += v.length;
+        S.lastByteAt = Date.now();
+        if (onProgress) onProgress(got, total);
+        if (got - saved >= 524288) { saved = got; await writePartial(url, buf.subarray(0, got)); }
+      }
+    }
+    if (total && got < total) {
+      await writePartial(url, buf.subarray(0, got));
+      throw new Error('model short');
+    }
+    await clearPartial(url);
+    const out = buf.subarray(0, got);
+    saveFullModel(url, out);
+    return out;
+  } catch (e) {
+    if (buf && got > saved) await writePartial(url, buf.subarray(0, got));
+    throw e;
+  } finally {
+    clearInterval(watchdog);
   }
-  const out = new Uint8Array(got);
-  let off = 0;
-  for (const c of chunks) { out.set(c, off); off += c.length; }
-  return out;
 }
 
-async function loadHandModel() {
-  if (handLandmarker) return handLandmarker;
-  loadProgress(0.08, 'بنجهّب قراية الإيد…');
-  const vision = await withTimeout(FilesetResolver.forVisionTasks(VISION_WASM), MODEL_TIMEOUT_MS, 'vision');
-  const handBytes = await withTimeout(
-    fetchBytes(HAND_MODEL, (got, total) => {
-      const p = 0.08 + (total ? got / total : 0.5) * 0.84;
+let handLoadPromise = null;
+let poseLoadPromise = null;
+
+function loadHandModel() {
+  if (handLandmarker) return Promise.resolve(handLandmarker);
+  if (handLoadPromise) return handLoadPromise;
+  S.loadAbort = new AbortController();
+  handLoadPromise = (async () => {
+    loadProgress(0.05, 'بنجهّب قراية الإيد…');
+    // the small runtime and the bytes are fetched side by side, so a slow line
+    // does not pay for them one after the other
+    const visionP = withTimeout(FilesetResolver.forVisionTasks(VISION_WASM), VISION_TIMEOUT_MS, 'vision');
+    visionP.catch(() => {});
+    const handBytes = await fetchBytes(HAND_MODEL, (got, total) => {
+      const p = 0.05 + (total ? got / total : 0.5) * 0.85;
       loadProgress(p, 'بننزّل ملف الإيد… ' + Math.round(p * 100) + '%');
-    }),
-    MODEL_TIMEOUT_MS, 'hand');
-  const opts = (delegate) => ({
-    baseOptions: { modelAssetBuffer: handBytes, delegate },
-    runningMode: 'VIDEO',
-    numHands: 2,
-    minHandDetectionConfidence: 0.5,
-    minHandTrackingConfidence: 0.5,
-    minHandPresenceConfidence: 0.5
-  });
-  loadProgress(0.94, 'بنجهّز الملف…');
-  try {
-    handLandmarker = await HandLandmarker.createFromOptions(vision, opts('GPU'));
-  } catch (e) {
-    handLandmarker = await HandLandmarker.createFromOptions(vision, opts('CPU'));
-  }
-  S.handReady = !!handLandmarker;
-  return handLandmarker;
+    });
+    const vision = await visionP;
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetBuffer: handBytes, delegate },
+      runningMode: 'VIDEO',
+      numHands: 2,
+      minHandDetectionConfidence: 0.5,
+      minHandTrackingConfidence: 0.5,
+      minHandPresenceConfidence: 0.5
+    });
+    loadProgress(0.9, 'بنجهّز الملف…');
+    setIndet(true, 'بنجهّز الملف…');
+    try {
+      handLandmarker = await withTimeout(HandLandmarker.createFromOptions(vision, opts('GPU')), COMPILE_TIMEOUT_MS, 'compile');
+    } catch (e) {
+      handLandmarker = await withTimeout(HandLandmarker.createFromOptions(vision, opts('CPU')), COMPILE_TIMEOUT_MS, 'compile');
+    } finally {
+      setIndet(false);
+    }
+    S.handReady = !!handLandmarker;
+    return handLandmarker;
+  })().finally(() => { handLoadPromise = null; S.loadAbort = null; });
+  return handLoadPromise;
 }
 
-async function loadPoseModel() {
-  if (poseLandmarker) return poseLandmarker;
-  loadProgress(0.08, 'بنجهّب قراية الجسم…');
-  const vision = await withTimeout(FilesetResolver.forVisionTasks(VISION_WASM), MODEL_TIMEOUT_MS, 'vision');
-  const poseBytes = await withTimeout(
-    fetchBytes(POSE_MODEL, (got, total) => {
-      const p = 0.08 + (total ? got / total : 0.5) * 0.84;
+function loadPoseModel() {
+  if (poseLandmarker) return Promise.resolve(poseLandmarker);
+  if (poseLoadPromise) return poseLoadPromise;
+  S.loadAbort = new AbortController();
+  poseLoadPromise = (async () => {
+    loadProgress(0.05, 'بنجهّب قراية الجسم…');
+    const visionP = withTimeout(FilesetResolver.forVisionTasks(VISION_WASM), VISION_TIMEOUT_MS, 'vision');
+    visionP.catch(() => {});
+    const poseBytes = await fetchBytes(POSE_MODEL, (got, total) => {
+      const p = 0.05 + (total ? got / total : 0.5) * 0.85;
       loadProgress(p, 'بننزّل ملف الجسم… ' + Math.round(p * 100) + '%');
-    }),
-    MODEL_TIMEOUT_MS, 'pose');
-  const opts = (delegate) => ({
-    baseOptions: { modelAssetBuffer: poseBytes, delegate },
-    runningMode: 'VIDEO',
-    numPoses: 2,
-    outputSegmentationMasks: false,
-    minPoseDetectionConfidence: 0.45,
-    minPosePresenceConfidence: 0.45,
-    minTrackingConfidence: 0.45
-  });
-  loadProgress(0.94, 'بنجهّز الملف…');
-  try {
-    poseLandmarker = await PoseLandmarker.createFromOptions(vision, opts('GPU'));
-  } catch (e) {
-    poseLandmarker = await PoseLandmarker.createFromOptions(vision, opts('CPU'));
-  }
-  S.poseReady = !!poseLandmarker;
-  return poseLandmarker;
+    });
+    const vision = await visionP;
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetBuffer: poseBytes, delegate },
+      runningMode: 'VIDEO',
+      numPoses: 2,
+      outputSegmentationMasks: false,
+      minPoseDetectionConfidence: 0.45,
+      minPosePresenceConfidence: 0.45,
+      minTrackingConfidence: 0.45
+    });
+    loadProgress(0.9, 'بنجهّز الملف…');
+    setIndet(true, 'بنجهّز الملف…');
+    try {
+      poseLandmarker = await withTimeout(PoseLandmarker.createFromOptions(vision, opts('GPU')), COMPILE_TIMEOUT_MS, 'compile');
+    } catch (e) {
+      poseLandmarker = await withTimeout(PoseLandmarker.createFromOptions(vision, opts('CPU')), COMPILE_TIMEOUT_MS, 'compile');
+    } finally {
+      setIndet(false);
+    }
+    S.poseReady = !!poseLandmarker;
+    return poseLandmarker;
+  })().finally(() => { poseLoadPromise = null; S.loadAbort = null; });
+  return poseLoadPromise;
 }
 
 /* ---------------- detection ---------------- */
@@ -949,6 +1134,7 @@ function openMenu() {
   pursePaint();
   show('scr-menu');
   fitMenu();
+  prefetchModels();
 }
 
 /* ---------------- game lifecycle ---------------- */
@@ -956,10 +1142,12 @@ async function startGame(game) {
   if (!game || S.phase === 'loading') return;
   core.initAudio();
   core.resumeAudio();
+  S.pendingGame = game;
   const needPose = game.needs === 'pose';
-  const needLoad = (!S.handReady) || (needPose && !S.poseReady);
+  const needHand = !needPose;
+  const needLoad = (needHand && !S.handReady) || (needPose && !S.poseReady);
   if (needLoad) {
-    $('loadingText').textContent = needPose && S.handReady ? 'بنجهّز حركة الجسم…' : 'ثانية واحدة ونجهز الكاميرا';
+    $('loadingText').textContent = needPose ? 'بنجهّز حركة الجسم…' : 'ثانية واحدة ونجهز الكاميرا';
     S.phase = 'loading';
     show('scr-loading');
   }
@@ -968,27 +1156,32 @@ async function startGame(game) {
     const ok = await startCamera();
     if (!ok) { showDenied(); return; }
   }
-  S.loadAbort = new AbortController();
   ensureLoadUI();
   try {
-    if (!S.handReady) await loadHandModel();
+    // a pose game reads the body only, so it no longer pulls the 8 MB hand model first
+    if (needHand && !S.handReady) await loadHandModel();
     if (needPose && !S.poseReady) await loadPoseModel();
   } catch (e) {
     const msg = String((e && e.message) || e);
     S.poseErr = msg;
-    S.loadAbort = null;
+    const aborted = (e && e.name === 'AbortError') || msg === 'AbortError';
+    const stalled = !!S.stallHit;
+    S.stallHit = false;
     // cancelled by the player: the menu is already back, say nothing
-    if ((e && e.name === 'AbortError') || msg === 'AbortError') return;
-    // a download that failed or stalled is a connection problem, not a bug:
-    // say it straight away instead of spinning
-    if (msg === 'vision' || msg === 'pose' || msg === 'hand' || /^model \d+$/.test(msg)) {
-      showError('ملف اللعبة مش راضي ينزل. اتأكد من الإنترنت وجرّب تاني.');
+    if (aborted && !stalled) return;
+    // only a real stall or a real failure reaches the error screen; a slow download
+    // that is still moving never does
+    if (stalled) {
+      showError('النت وقف في نص تنزيل ملف اللعبة. جرّب تاني وهيكمّل من المكان اللي وقف عنده.');
+    } else if (msg === 'vision' || msg === 'compile') {
+      showError('مش قادرين نجهّز ملف اللعبة على الجهاز ده. جرّب تاني.');
     } else {
-      showError(needPose && !S.handReady ? null : 'الملف محتاج إنترنت عشان يجهّز اللعبة. اتأكد من الاتصال وجرّب تاني.');
+      // a dropped connection, a bad status or a cut download: all of them keep
+      // what arrived, so trying again carries on instead of starting over
+      showError('التنزيل وقف. اتأكد من الإنترنت وجرّب تاني، وهيكمّل من المكان اللي وقف عنده.');
     }
     return;
   }
-  S.loadAbort = null;
 
   if (S.game && S.game.cleanup) { try { S.game.cleanup(api); } catch (e) {} }
   S.game = game;
@@ -1190,14 +1383,32 @@ async function begin() {
   S.phase = 'loading';
   $('loadingText').textContent = 'ثانية واحدة ونجهز الكاميرا';
   show('scr-loading');
-  let modelErr = null;
-  const [camOk] = await Promise.all([
-    startCamera(),
-    loadHandModel().catch((e) => { modelErr = e; })
-  ]);
+  const camOk = await startCamera();
   if (!camOk) { showDenied(); return; }
-  if (modelErr || !S.handReady) { showError('الملف محتاج إنترنت عشان يجهّز اللعبة. اتأكد من الاتصال وجرّب تاني.'); return; }
+  // the menu itself needs nothing but the camera: the model file is fetched behind
+  // it, so the wait overlaps with choosing a game instead of coming before the menu
   openMenu();
+  prefetchModels();
+}
+
+// Every game reads a hand or a body out of the camera, and that is what the model
+// file is for, so no game can run without it. What can happen is the download
+// running while the player is still picking, which is what this does.
+function prefetchModels() {
+  if (S.handReady || handLoadPromise || S.prefetchOff) return;
+  const conn = navigator.connection || {};
+  if (conn.saveData) return;
+  if (/(^|-)2g$/.test(String(conn.effectiveType || ''))) return;
+  if (navigator.onLine === false) return;
+  ensureChip();
+  chipSay('بنجهّز ملف الألعاب… 0%', 0);
+  loadHandModel()
+    .then(() => chipSay('ملف الألعاب جاهز', 2600))
+    .catch((e) => {
+      const aborted = e && (e.name === 'AbortError' || String(e.message) === 'AbortError');
+      if (aborted && !S.stallHit) { const chip = $('modelChip'); if (chip) chip.style.display = 'none'; return; }
+      chipSay('مش عارفين نجهّز الألعاب دلوقتي — دوس أي لعبة وجرّب تاني', 9000);
+    });
 }
 
 /* ---------------- instruction banner ---------------- */
@@ -1359,7 +1570,11 @@ $('btnStart').addEventListener('click', begin);
 $('btnAgain').addEventListener('click', () => startGame(S.game));
 $('btnMenu').addEventListener('click', openMenu);
 $('btnRetryCam').addEventListener('click', () => { S.camState = 'idle'; begin(); });
-$('btnRetryLoad').addEventListener('click', () => { S.handReady = false; handLandmarker = null; S.camState = S.camState === 'live' ? 'live' : 'idle'; begin(); });
+$('btnRetryLoad').addEventListener('click', () => {
+  // retry the game that failed: the model download picks up from the bytes it kept
+  S.camState = S.camState === 'live' ? 'live' : 'idle';
+  if (S.pendingGame) startGame(S.pendingGame); else begin();
+});
 $('fsBtn').addEventListener('click', goFullscreen);
 $('homeBtn').addEventListener('click', openMenu);
 $('camBtn').addEventListener('click', () => switchCamera());
