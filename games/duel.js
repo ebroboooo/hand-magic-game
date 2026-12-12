@@ -449,7 +449,9 @@ function drawQueue(ctx, api) {
   ctx.textBaseline = 'middle';
   ctx.font = '800 ' + Math.round(clamp(w * 0.036, 12, 15)) + 'px ' + FONT;
   ctx.fillStyle = 'rgba(255,248,236,.85)';
-  ctx.fillText(left ? 'فاضل ' + left + ' صور' : 'خلصت الصور', w / 2, y - s * 1.35);
+  // the fifth photo ends the round, so the queue is never seen empty: there is no
+  // "no photos left" state to draw
+  if (left) ctx.fillText('فاضل ' + left + ' صور', w / 2, y - s * 1.35);
   ctx.restore();
   for (let i = 0; i < total; i++) {
     const lane = i < per ? 0 : 1;
