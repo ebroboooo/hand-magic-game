@@ -431,24 +431,35 @@ function drawBadges(ctx, api) {
   ctx.restore();
 }
 
-// the strip of X tiles along the bottom: one per photo still to come
+// The strip of X tiles: one per photo still to come. It sits in its own band
+// above the app's control buttons (they own the bottom 66px), so no tile can be
+// covered by the avatar, camera or fullscreen button, on a tall phone or a short
+// one. The count is written out too, so it reads without counting tiles.
 function drawQueue(ctx, api) {
   const w = api.w;
   const h = api.h;
-  const s = clamp(w * 0.048, 16, 26);
-  const y = h - Math.max(64, h * 0.075);
-  const gap = s * 0.28;
+  const s = clamp(w * 0.042, 14, 20);
+  const gap = s * 0.3;
   const total = PHOTOS;
+  const left = Math.max(0, total - g.photos);
+  const y = Math.max(h * 0.78, h - 104);
   const per = Math.ceil(total / 2);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 ' + Math.round(clamp(w * 0.036, 12, 15)) + 'px ' + FONT;
+  ctx.fillStyle = 'rgba(255,248,236,.85)';
+  ctx.fillText(left ? 'فاضل ' + left + ' صور' : 'خلصت الصور', w / 2, y - s * 1.35);
+  ctx.restore();
   for (let i = 0; i < total; i++) {
     const lane = i < per ? 0 : 1;
     const k = i < per ? i : i - per;
     const rowW = per * s + (per - 1) * gap;
     const x0 = lane === 0 ? w * 0.5 - gap - rowW : w * 0.5 + gap;
     const x = x0 + k * (s + gap) + s / 2;
-    const left = i >= g.photos;
-    stripeBlock(ctx, x, y, s, 0, left ? '#2a4fa8' : 'rgba(43,63,110,.35)',
-      left ? '#ff5fa2' : 'rgba(255,255,255,.45)', left ? 1 : 0.5);
+    const on = i >= g.photos;
+    stripeBlock(ctx, x, y, s, 0, on ? '#2a4fa8' : 'rgba(43,63,110,.32)',
+      on ? '#ff5fa2' : 'rgba(255,255,255,.4)', on ? 1 : 0.45);
   }
 }
 
@@ -817,8 +828,8 @@ export default {
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(9,18,48,.55)';
       const line = 'ابعد جسمك عن الإكس… بنصوّرك كمان لحظة';
-      ctx.strokeText(line, w / 2, h * 0.72);
-      ctx.fillText(line, w / 2, h * 0.72);
+      ctx.strokeText(line, w / 2, Math.min(h * 0.72, h - 150));
+      ctx.fillText(line, w / 2, Math.min(h * 0.72, h - 150));
       ctx.restore();
     }
 
