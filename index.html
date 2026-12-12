@@ -9,6 +9,11 @@
 <meta name="description" content="حداشر لعبة حركة للأطفال بتشتغل بكاميرا الموبايل. مفيش تسجيل ومفيش إعلانات.">
 <title>ألعاب الحركة</title>
 <link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ألعاب الحركة">
+<meta name="format-detection" content="telephone=no">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -89,5 +94,23 @@
   <div id="toast" role="status"></div>
 
   <script type="module" src="main.js"></script>
+  <script>
+  // Home-screen app: cache the shell so it opens with no network, and take a
+  // new build as soon as it is published instead of serving the old one.
+  if ('serviceWorker' in navigator) {
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      // a new worker took over: reload once so the page matches it
+      if (!hadController) { hadController = true; return; }
+      location.reload();
+    });
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        reg.update();
+        setInterval(function () { reg.update(); }, 60 * 60 * 1000);
+      }).catch(function () {});
+    });
+  }
+  </script>
 </body>
 </html>
